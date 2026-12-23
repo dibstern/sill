@@ -332,7 +332,7 @@ def virtual(out):
     h2 = Host(out, "vdp", env, args=["--pairing"])
     try:
         h2.at(1.0)
-        link = next((re.search(r"(sill://pair\S+)", l).group(1) for _, l in h2.lines if re.search(r"sill://pair\S+", l)), None)
+        link = next((re.search(r"(sillvoice://pair\S+)", l).group(1) for _, l in h2.lines if re.search(r"sillvoice://pair\S+", l)), None)
         idp, idu = os.path.join(out, "vdp.idP"), os.path.join(out, "vdp.idU")
         if link:
             pair = subprocess.run([sys.executable, "-I", CLIENT, h2.port, "2", "none", f"--pair-url={link}", f"--identity={idp}"],

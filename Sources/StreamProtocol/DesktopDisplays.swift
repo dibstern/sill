@@ -81,8 +81,8 @@ public enum DesktopDisplays {
     }
 
     /// Sill's display identities (docs/virtual-desktop-plan.md §7; macOS remembers a display by vendor, product and
-    /// serial): the stage's (VirtualStage: vendor 0x5111, product 0x0001) and the Desktop's (product 0x0002).
-    public static let sillVendor: UInt32 = 0x5111
+    /// serial): the stage's (VirtualStage: vendor 0x5116, product 0x0001) and the Desktop's (product 0x0002).
+    public static let sillVendor: UInt32 = 0x5116
     public static let stageProduct: UInt32 = 0x0001
     public static let desktopProduct: UInt32 = 0x0002
     /// What CoreGraphics reads of a display ID with no monitor behind it (a display that has gone): vendor and model.
@@ -95,6 +95,9 @@ public enum DesktopDisplays {
     /// identity (display IDs change across a sleep) is that display. Never "any display with Sill's vendor number": the
     /// Virtual Desktop will be one, and a stop.
     public static func role(vendor: UInt32, product: UInt32, madeByStage: Bool) -> Role {
+        // Neither of the original Sill app’s displays is a physical screen or our own
+        // Virtual Desktop. Exclude both from the picker and headless screen detection.
+        if vendor == 0x5111 && (product == 0x0001 || product == 0x0002) { return .stage }
         if vendor == sillVendor && product == stageProduct { return .stage }
         if madeByStage && (vendor == noMonitor || vendor == 0) { return .stage }
         if vendor == sillVendor && product == desktopProduct { return .sillDesktop }

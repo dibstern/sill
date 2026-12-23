@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import AppKit
 import SwiftUI
 import SillHostCore
@@ -126,12 +127,12 @@ struct DevicesPane: View {
                 Toggle("Require pairing", isOn: $requirePairing)
                     .disabled(unavailable != nil)
                 if let problem = unavailable {
-                    Warning("Devices can’t connect: Sill couldn’t use its key in your keychain (\(withoutFullStop(problem))). Quit Sill and open it again, and choose Always Allow if the keychain asks.")
+                    Warning("Devices can’t connect: Sill Voice couldn’t use its key in your keychain (\(withoutFullStop(problem))). Quit Sill Voice and open it again, and choose Always Allow if the keychain asks.")
                 } else if let p = requirePairingProblem {
                     let reason = withoutFullStop(p.reason)
                     Warning(p.wanted
-                            ? "Pairing is required until Sill quits: Sill couldn’t update the keychain (\(reason)). Try again."
-                            : "Pairing is still required: Sill couldn’t update the keychain (\(reason)). Try again.")
+                            ? "Pairing is required until Sill Voice quits: Sill Voice couldn’t update the keychain (\(reason)). Try again."
+                            : "Pairing is still required: Sill Voice couldn’t update the keychain (\(reason)). Try again.")
                 }
             } footer: {
                 if requirePairing {
@@ -154,7 +155,7 @@ struct DevicesPane: View {
             Section {
                 Toggle("Show this account while another user is on the screen", isOn: $offConsoleView)
             } footer: {
-                Footnote("For a Mac you reach only through Sill. While another user, or the login window, is on this Mac’s screen, devices see this account’s own desktop and windows instead of nothing: not what the screen shows, and nothing they tap or type reaches this account until it’s back on the screen.")
+                Footnote("For a Mac you reach only through Sill Voice. While another user, or the login window, is on this Mac’s screen, devices see this account’s own desktop and windows instead of nothing: not what the screen shows, and nothing they tap or type reaches this account until it’s back on the screen.")
             }
             // Darken this Mac's screen (docs/privacy-mode-plan.md, part 2; #133, #323): at once, no restart; the Mac's
             // alone. While it is on, its two switches (the plan's open decisions 2 and 3) and Accessibility's warning, the
@@ -228,11 +229,11 @@ struct DevicesPane: View {
                 Text("\(removedName) can no longer connect. To use it again, pair it again.")
             }
             if let removeProblem {
-                Warning("\(removeProblem.name) is still paired: Sill couldn’t update the keychain (\(withoutFullStop(removeProblem.reason))). Try again.")
+                Warning("\(removeProblem.name) is still paired: Sill Voice couldn’t update the keychain (\(withoutFullStop(removeProblem.reason))). Try again.")
             }
             if unavailable != nil {
                 // The trust list lives with the key: unread, not empty.
-                Text("Your paired devices show here once Sill can use its key again.").foregroundStyle(.secondary)
+                Text("Your paired devices show here once Sill Voice can use its key again.").foregroundStyle(.secondary)
             } else if status.paired.isEmpty {
                 Text("No paired devices yet.").foregroundStyle(.secondary)
             }

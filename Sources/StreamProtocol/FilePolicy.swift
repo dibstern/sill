@@ -659,7 +659,7 @@ public struct FileSender: Equatable, Sendable {
 /// iOSClient/FilesCopy+Device.swift, the Mac's menu and Settings in StatusText and SettingsPanes.
 public enum FilesCopy {
     /// Where the Mac keeps files from devices, as its menu, its log and a device say it.
-    public static let defaultPlace = "Downloads › Sill"
+    public static let defaultPlace = "Downloads › Sill Voice"
 
     /// A reason as the person reads it. `mac`, `device`: the names; `name`: the file it is about, if one;
     /// `message`: the other end's own words for a reason this build does not know (cleaned here).
@@ -708,7 +708,7 @@ public enum FilesCopy {
 
     static func count(_ n: Int) -> String { n == 1 ? "1 file" : "\(n) files" }
 
-    /// "Files: saved 2 files (12.3 MB) from iPad in Downloads/Sill in 4.1 s."
+    /// "Files: saved 2 files (12.3 MB) from iPad in Downloads/Sill Voice in 4.1 s."
     public static func savedLine(files: Int, bytes: UInt64, device: String, folder: String, seconds: Double) -> String {
         "Files: saved \(count(files)) (\(size(bytes))) from \(device) in \(folder) in \(String(format: "%.1f", seconds)) s."
     }

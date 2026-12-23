@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 // A Mac's VPN addresses kept when a later list from it lacks them (2026-11-11, branch `keep-vpn-addresses`;
 // docs/remote-access-plan.md §7.2 and §7.5), in the remote-rules check: SavedMacs.remembering and what calls
 // it (`refreshed`, `adding`), SavedMacs.remembered, RemoteDialPolicy.order's second group, `classify` and
@@ -252,7 +253,7 @@ func vpnMemory() {
         ("another key at every address", { _ in (.tls(-9808), true) }, .noAnswer, silent),
         ("something that is not Sill at every address", { _ in (.tls(-9836), true) }, .noAnswer, silent),
         ("a refusal (nothing listening on the Mac's port)", { _ in (.posix(ECONNREFUSED), true) }, .refused,
-         "Mac mini answered, but Sill isn’t accepting remote connections there. Check that Sill is open and Remote Access is on. If you changed its port, connect at home once."),
+         "Mac mini answered, but Sill Voice isn’t accepting remote connections there. Check that Sill Voice is open and Remote Access is on. If you changed its port, connect at home once."),
     ]
     for (label, end, failure, text) in table {
         for m in [only, record([wifi], listedAt: t1, remembered: only.rememberedAddresses)] {
@@ -262,12 +263,12 @@ func vpnMemory() {
     }
     let rememberedWinner = dial(only, at: t2, local: hotspot).first ?? R.Candidate(host: "", port: 0, kind: "", via: "")
     let winnerTable: [(String, R.End, String)] = [
-        ("the Mac refused this iPad's key", .tlsAfterReady(-9825), "Mac mini no longer accepts this iPad. Pair it again from Sill’s Settings on the Mac."),
+        ("the Mac refused this iPad's key", .tlsAfterReady(-9825), "Mac mini no longer accepts this iPad. Pair it again from Sill Voice’s Settings on the Mac."),
         ("Remote Access off", .goodbye(Goodbye.remoteOff), "Mac mini turned off Remote Access."),
         ("eight devices already", .goodbye(Goodbye.busy), "Mac mini is already serving 8 devices."),
         ("no window list", .noWindowList, silent),
         ("closed after the handshake", .posix(ECONNRESET),
-         "Mac mini answered, but Sill isn’t accepting remote connections there. Check that Sill is open and Remote Access is on. If you changed its port, connect at home once."),
+         "Mac mini answered, but Sill Voice isn’t accepting remote connections there. Check that Sill Voice is open and Remote Access is on. If you changed its port, connect at home once."),
     ]
     for (label, end, text) in winnerTable {
         check("words, a remembered winner that ended before its window list: \(label)", winnerWords(only, at: t2, winner: rememberedWinner, end) == text)

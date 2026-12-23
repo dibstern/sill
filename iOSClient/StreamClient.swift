@@ -206,7 +206,7 @@ final class StreamClient: ObservableObject {
             #endif
         }
     }
-    /// A sill://pair link from outside the app (Camera, Messages, simctl openurl): never acted on
+    /// A sillvoice://pair link from outside the app (Camera, Messages, simctl openurl): never acted on
     /// until the person confirms it.
     @Published var pendingLink: PairLink?
 
@@ -242,7 +242,7 @@ final class StreamClient: ObservableObject {
     /// access (updateDiscovery); any other status (a disconnect, a failure) stays as it was set.
     static let lookingOnNetwork = "Looking for Macs on this network"
     static let lookingNearby = "Looking for Macs on this network and nearby"
-    static let allowLocalNetwork = "To find your Mac, allow Local Network for Sill in Settings."
+    static let allowLocalNetwork = "To find your Mac, allow Local Network for Sill Voice in Settings."
 
     // Switcher catalog, as the host sends it. Published on main.
     @Published var macName = ""
@@ -603,14 +603,14 @@ final class StreamClient: ObservableObject {
     // Discovery (main thread). Two browsers: the network one always runs and never uses
     // peer-to-peer; the nearby one runs only when DiscoveryPolicy says, never while connected.
     // Both read the TXT record, whose `r` tag names a saved Mac whatever its Bonjour name.
-    /// `_sill._tcp`. DEBUG `-SillServiceType _silltest._tcp`: the browsers look for that type
+    /// `_sillvoice._tcp`. DEBUG `-SillServiceType _silltest._tcp`: the browsers look for that type
     /// instead, so a test host registered with SILL_TEST_SERVICE_TYPE shows as a real row with its
     /// TXT record, and no real Mac is listed (the Debug build's Info.plist declares it).
     static var serviceType: String {
         #if DEBUG
         if let type = UserDefaults.standard.string(forKey: "SillServiceType"), !type.isEmpty { return type }
         #endif
-        return "_sill._tcp"
+        return "_sillvoice._tcp"
     }
     private var networkBrowser: NWBrowser?
     private var nearbyBrowser: NWBrowser?

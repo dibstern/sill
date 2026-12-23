@@ -68,8 +68,8 @@ done
 echo "== the app in $zip"
 mkdir "$work/unpacked"
 ditto -x -k --noqtn --norsrc --noextattr "$zip" "$work/unpacked"
-[ "$(ls -A "$work/unpacked")" = "Sill.app" ] || die "the zip holds more than Sill.app: $(ls -A "$work/unpacked" | tr '\n' ' ')"
-app="$work/unpacked/Sill.app"
+[ "$(ls -A "$work/unpacked")" = "Sill Voice.app" ] || die "the zip holds more than Sill Voice.app: $(ls -A "$work/unpacked" | tr '\n' ' ')"
+app="$work/unpacked/Sill Voice.app"
 plist="$app/Contents/Info.plist"
 value() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
 [ "$(value CFBundleIdentifier)" = com.dibstern.sillvoice.mac ] || die "not com.dibstern.sillvoice.mac"
@@ -79,7 +79,7 @@ commit="$(git -C "$root" rev-parse --verify HEAD)"
 version="$(value CFBundleShortVersionString)"
 build="$(value CFBundleVersion)"
 cdargs=()
-for arch in $(lipo -archs "$app/Contents/MacOS/Sill"); do
+for arch in $(lipo -archs "$app/Contents/MacOS/SillVoice"); do
     case "$arch" in arm64|x86_64) ;; *) die "a slice Update Now doesn't know: $arch" ;; esac
     h="$(codesign -dvvv --arch "$arch" "$app" 2>&1 | sed -n 's/^CDHash=//p')"
     [[ "$h" =~ ^[0-9a-f]{40}$ ]] || die "no cdhash for $arch"

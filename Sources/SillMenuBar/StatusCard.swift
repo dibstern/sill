@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import SwiftUI
 
 /// The block at the top of the status menu: the header and its explanation, what streams, and
@@ -8,6 +9,9 @@ struct StatusCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
+                Label("Sill Voice", systemImage: "waveform")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
                 Text(presentation.header)
                     .font(.headline)
                 if let subtitle = presentation.subtitle {

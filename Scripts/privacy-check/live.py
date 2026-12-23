@@ -362,7 +362,7 @@ def run_away(out):
     print("== away: only after a device away from home", flush=True)
     e, lock = env(out, "away")
     h = Host(out, "away", e, args=("--lock-after-session=away", "--remote"), want_ports=2)
-    rx = re.compile(r"^Remote access for this run on port (\d+) .*Pair with .* or (sill://pair\S+)$")
+    rx = re.compile(r"^Remote access for this run on port (\d+) .*Pair with .* or (sillvoice://pair\S+)$")
     h.wait_for(rx.pattern, timeout=5)
     m = next((rx.match(l) for _, l in h.lines if rx.match(l)), None)
     if m is None or m.group(1) not in h.ports:

@@ -1,3 +1,4 @@
+# Modified for the independent Sill Voice fork. See NOTICE.
 """Mutants of VersionLabel.swift (iOSClient): each changes it in one place and must make the check (main.swift)
 fail. usage: mutants.py"""
 import os, subprocess, sys
@@ -10,7 +11,7 @@ orig = open(SRC).read()
 MUTANTS = [
     # The words shown.
     ("T1 the build without its parentheses (Sill 0.6.2 1400)", 'if let build { words += " (\\(build))" }', 'if let build { words += " \\(build)" }'),
-    ("T2 the name left out (0.6.2 (1400))", 'var words = "Sill"\n        if let version { words += " \\(version)" }',
+    ("T2 the name left out (0.6.2 (1400))", 'var words = "Sill Voice"\n        if let version { words += " \\(version)" }',
      'var words = ""\n        if let version { words += "\\(version)" }'),
     ("T3 the version and the build the other way round", 'if let version { words += " \\(version)" }\n        if let build { words += " (\\(build))" }',
      'if let build { words += " \\(build)" }\n        if let version { words += " (\\(version))" }'),
@@ -20,9 +21,9 @@ MUTANTS = [
     # The words spoken.
     ("S1 spoken without \"version\" (Sill 0.6.2, build 1400)", 'if let version { words += " version \\(version)" }', 'if let version { words += " \\(version)" }'),
     ("S2 spoken without the comma (Sill version 0.6.2 build 1400)", 'if let build { words += ", build \\(build)" }', 'if let build { words += " build \\(build)" }'),
-    ("S3 spoken as shown (the parentheses read out)", 'var spoken: String {\n        var words = "Sill"\n        if let version { words += " version \\(version)" }\n        if let build { words += ", build \\(build)" }\n        return words\n    }',
+    ("S3 spoken as shown (the parentheses read out)", 'var spoken: String {\n        var words = "Sill Voice"\n        if let version { words += " version \\(version)" }\n        if let build { words += ", build \\(build)" }\n        return words\n    }',
      'var spoken: String { text }'),
-    ("S4 spoken without the name (version 0.6.2, build 1400)", 'var words = "Sill"\n        if let version { words += " version \\(version)" }',
+    ("S4 spoken without the name (version 0.6.2, build 1400)", 'var words = "Sill Voice"\n        if let version { words += " version \\(version)" }',
      'var words = ""\n        if let version { words += "version \\(version)" }'),
     # A label at all.
     ("I1 a label without either value (a lone \"Sill\")", "guard v != nil || b != nil else { return nil }", "guard true else { return nil }"),

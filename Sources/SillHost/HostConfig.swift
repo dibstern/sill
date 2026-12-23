@@ -36,7 +36,7 @@ package struct HostConfig: Equatable, Sendable {
     /// alone: absent from StreamSettings, HostSettingsChange, DeviceSettings.accepted, `applying`
     /// and `restartNeeded`, so no device can widen who reaches the Mac.
     package var remoteAccess: Bool
-    /// The remote door's port. 7455 in `standard`; 0 = any free port (SillHost --remote without a
+    /// The remote door's port. 7465 in `standard`; 0 = any free port (SillHost --remote without a
     /// port). Never another port by itself: saved addresses depend on it.
     package var remotePort: Int
     /// The remote door also admits sources outside this Mac's networks and VPNs (a router port
@@ -230,7 +230,7 @@ package struct HostConfig: Equatable, Sendable {
     /// DeviceSettings.accepted, `applying` and `restartNeeded`, so no device turns it on. Applied at once
     /// (`StreamCoordinator.setTarget`): off stops every transfer.
     package var shareFiles: Bool
-    /// Where files from devices are kept: a folder's path, nil for Downloads › Sill (FileStore.defaultDestination),
+    /// Where files from devices are kept: a folder's path, nil for Downloads › Sill Voice (FileStore.defaultDestination),
     /// a folder Sill makes, so macOS asks nothing. The Mac's alone, as `shareFiles`.
     package var filesFolder: String?
 
@@ -302,7 +302,7 @@ package struct HostConfig: Equatable, Sendable {
     /// with --virtual-display, which runs the AppKit loop the display needs. Direct Wireless off in
     /// both (Noah, 2026-09-24): AWDL costs every Wi-Fi stream its steadiness, and a shared network needs
     /// none of it. Remote access and internet access off in both: only the Mac's own user widens
-    /// exposure. 7455 is unassigned at IANA and below the ephemeral range. Away from home, Low ·
+    /// exposure. Port 7465 keeps Sill Voice separate from Sill on 7455. Away from home, Low ·
     /// Standard (Noah, 2026-09-25): a slow connection never starts at the home quality. Require
     /// pairing on: a home door that speaks TLS admits only paired devices until the Mac's user says
     /// otherwise. Share clipboard with devices on (2026-10-14): each device has its own switch too; and
@@ -320,7 +320,7 @@ package struct HostConfig: Equatable, Sendable {
     package static let standard = HostConfig(maxFPS: 120, captureScale: 2, bitrate: 15_000_000,
                                              awayBitrate: 4_000_000, awayCaptureScale: 1,
                                              prioritizeSpeed: false, virtualDisplay: false, directWireless: false,
-                                             remoteAccess: false, remotePort: 7455, internetAccess: false,
+                                             remoteAccess: false, remotePort: HostConfig.defaultRemotePort, internetAccess: false,
                                              requirePairing: true, shareClipboard: true, sendAudio: false,
                                              shareClipboardImages: true,
                                              offConsoleView: false, lockAfterSession: false,
@@ -372,11 +372,11 @@ package struct HostConfig: Equatable, Sendable {
     }
 
     /// The remote door's port when none is set.
-    package static let defaultRemotePort = 7455
+    package static let defaultRemotePort = 7465
 
     /// Within what the pipeline supports: 24…120 fps, Retina or points, 1–200 Mbps per 60 fps
     /// (so up to 400 Mbps at 120 fps; the top preset, Extreme, is 150), the away pair within the
-    /// same bounds, a remote port of 0 (any) or 1024…65535 (else 7455). A hand-edited default or a
+    /// same bounds, a remote port of 0 (any) or 1024…65535 (else 7465). A hand-edited default or a
     /// launch argument can hold anything; a device can set only a preset (`DeviceSettings`).
     package func validated() -> HostConfig {
         var c = self
@@ -394,7 +394,7 @@ package struct HostConfig: Equatable, Sendable {
     /// What differs from `new`, for the log: "frame rate limit 120 → 60 fps, bitrate 15 → 8 Mbps
     /// per 60 fps, Retina → points, away bitrate 4 → 15 Mbps per 60 fps, away points → Retina, speed
     /// off → on, virtual display off → on, direct wireless off → on, remote access off → on, remote
-    /// port 7455 → 7460, internet access off → on, require pairing on → off, share clipboard on → off,
+    /// port 7465 → 7460, internet access off → on, require pairing on → off, share clipboard on → off,
     /// clipboard images on → off, send audio off → on, lock when the last device leaves off → on, its display off with the lock on → off, lock
     /// only after a device away from home off → on, lock after the last device leaves 30 → 5 s, darken the screen off → away, a key on the dark Mac locks →
     /// passes, dark after the last device leaves 5 → 30 s, the pointer on the dark screen hidden → shown, headless
@@ -469,7 +469,7 @@ package struct HostConfig: Equatable, Sendable {
             parts.append("apps on the virtual desktop \(onOff(virtualDesktopApps)) → \(onOff(new.virtualDesktopApps))")
         }
         if shareFiles != new.shareFiles { parts.append("share files \(onOff(shareFiles)) → \(onOff(new.shareFiles))") }
-        if filesFolder != new.filesFolder { parts.append("files folder \(filesFolder == nil ? "Downloads/Sill" : "another") → \(new.filesFolder == nil ? "Downloads/Sill" : "another")") }
+        if filesFolder != new.filesFolder { parts.append("files folder \(filesFolder == nil ? "Downloads/Sill Voice" : "another") → \(new.filesFolder == nil ? "Downloads/Sill Voice" : "another")") }
         if virtualDesktopWait != new.virtualDesktopWait {
             parts.append("virtual desktop kept after no device shows it \(virtualDesktopWait.rawValue) → \(new.virtualDesktopWait.rawValue) s")
         }

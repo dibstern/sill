@@ -236,7 +236,7 @@ if let raw = CommandLine.arguments.first(where: { $0.hasPrefix("--virtual-deskto
 }
 
 // `SillHost --remote[=PORT]`: the remote door for this run (TLS 1.3, paired devices only), on
-// PORT or any free port, so it never collides with Sill.app's 7455. A new in-memory identity and
+// PORT or any free port, so it never collides with Sill.app's 7465. A new in-memory identity and
 // trust list every run. A pairing window is always open (a fresh one after each use or expiry);
 // its code and link are printed here, to this process's stdout only, and again when a device
 // near the Mac asks (kind 21). `--internet` also admits sources outside this Mac's networks and
@@ -352,7 +352,7 @@ func startHost() {
             if noVirtualDesktopApps {
                 print("Open apps on the Virtual Desktop off for this run: an app picked from a device's Apps list is picked as before, its window streaming alone.")
             }
-            print("\(c.windowCount) windows on screen. Advertising _sill._tcp on the local network.")
+            print("\(c.windowCount) windows on screen. Advertising _sillvoice._tcp on the local network.")
             if c.active == .none { print("Nothing is streaming yet: pick a window from the iOS app. Ctrl-C to stop.") }
             if audioFlag {
                 print(synthetic ? "Audio on for this run (beta): devices that play sound get a test tone with the test pattern."

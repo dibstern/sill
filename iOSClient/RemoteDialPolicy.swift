@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -8,6 +9,9 @@ import StreamProtocol
 /// addresses, what ended each attempt, and which failure the status line words when every attempt
 /// failed. Pure logic, Foundation only: checked on its own with swiftc, and fed by RemoteConnector.
 enum RemoteDialPolicy {
+    /// Matches the Mac’s HostConfig.defaultRemotePort. Explicitly configured ports still win.
+    static let defaultPort = 7465
+
     /// Attempts start this far apart, or at once when the one before fails.
     static let stagger = 1.0
     /// The whole dial gives up after this.
@@ -51,7 +55,7 @@ enum RemoteDialPolicy {
         /// "100.101.102.103", or "[fd7a::1]:7460" with a port other than the usual one: as the
         /// copy shows it.
         var display: String {
-            port == 7455 ? host : "\(isIPv6 ? "[\(host)]" : host):\(port)"
+            port == RemoteDialPolicy.defaultPort ? host : "\(isIPv6 ? "[\(host)]" : host):\(port)"
         }
     }
 
@@ -301,15 +305,15 @@ enum RemoteCopy {
         let at = candidate?.display ?? "its address"
         switch failure {
         case .wrongMac:
-            return "This isn’t the \(mac) this \(device) paired with. If Sill was set up again on it, forget it here and pair again."
+            return "This isn’t the \(mac) this \(device) paired with. If Sill Voice was set up again on it, forget it here and pair again."
         case .revoked:
-            return "\(mac) no longer accepts this \(device). Pair it again from Sill’s Settings on the Mac."
+            return "\(mac) no longer accepts this \(device). Pair it again from Sill Voice’s Settings on the Mac."
         case .remoteOff:
             return "\(mac) turned off Remote Access."
         case .busy:
             return "\(mac) is already serving 8 devices."
         case .refused:
-            return "\(mac) answered, but Sill isn’t accepting remote connections there. Check that Sill is open and Remote Access is on. If you changed its port, connect at home once."
+            return "\(mac) answered, but Sill Voice isn’t accepting remote connections there. Check that Sill Voice is open and Remote Access is on. If you changed its port, connect at home once."
         case .vpnOff:
             // Either end's VPN may be the one off (#309): a lookup or a dial that fails tells the device no more.
             let name = candidate.flatMap { vpnLabel($0) } ?? "Your VPN"
@@ -319,9 +323,9 @@ enum RemoteCopy {
             return RemoteDialPolicy.isTailscaleName(host) ? "This \(device) can’t look up \(host). Is Tailscale on, here and on \(mac)?"
                                                         : "This \(device) can’t look up \(host)."
         case .localNetwork:
-            return "To reach \(at), allow Local Network for Sill in Settings."
+            return "To reach \(at), allow Local Network for Sill Voice in Settings."
         case .notSill:
-            return "Something answered at \(at), but it isn’t Sill. Your home’s internet address may have changed."
+            return "Something answered at \(at), but it isn’t Sill Voice. Your home’s internet address may have changed."
         case .noAnswer:
             if let c = candidate, c.kind == MacAddress.internet, !c.isName {
                 return "\(mac) didn’t answer at \(at). If your home’s internet address changed, connect at home once to update it, or add an address name on the Mac."
@@ -335,7 +339,7 @@ enum RemoteCopy {
     /// the Mac's list, the typed ones and the remembered ones (SavedMacs.remembered), so a VPN that
     /// was off on the Mac while this device connected at home is still named.
     static func vpnName(_ addresses: [MacAddress]) -> String? {
-        addresses.lazy.compactMap { vpnLabel(RemoteDialPolicy.Candidate(host: $0.host, port: $0.port ?? 7455, kind: $0.kind, via: $0.via)) }.first
+        addresses.lazy.compactMap { vpnLabel(RemoteDialPolicy.Candidate(host: $0.host, port: $0.port ?? RemoteDialPolicy.defaultPort, kind: $0.kind, via: $0.via)) }.first
     }
 
     /// A VPN address's service name when it carries one ("Tailscale", "Home WireGuard").

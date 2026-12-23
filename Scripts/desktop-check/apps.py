@@ -151,7 +151,7 @@ def from_a_device(out):
     h = Host(out, "apps-pair", env, args=["--pairing", "--virtual-desktop"])
     try:
         h.at(1.0)
-        link = next((re.search(r"(sill://pair\S+)", l).group(1) for _, l in h.lines if re.search(r"sill://pair\S+", l)), None)
+        link = next((re.search(r"(sillvoice://pair\S+)", l).group(1) for _, l in h.lines if re.search(r"sillvoice://pair\S+", l)), None)
         idp, idu = os.path.join(out, "apps.idP"), os.path.join(out, "apps.idU")
         if link:
             pair = subprocess.run([sys.executable, "-I", live.CLIENT, h.port, "2", "none", f"--pair-url={link}", f"--identity={idp}"],

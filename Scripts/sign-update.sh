@@ -39,7 +39,7 @@
 # N10 e). Before it signs, it shows what changed in the updater's own files since the last release he signed
 # and asks, whatever --yes says (R2: the record pins the trust constants, not the code that uses them).
 # GitHub's copy must equal it, and is also checked as
-# release-checklist.md checks a download: Sill.zip.sha256 and GitHub's digest; exactly one Sill.app;
+# release-checklist.md checks a download: Sill.zip.sha256 and GitHub's digest; exactly one Sill Voice.app;
 # codesign --verify --strict --deep with Sill's pinned requirement and `notarized`; stapler validate;
 # spctl's "Notarized Developer ID"; the version is the tag's. Then the manifest (tag, version, build, size,
 # SHA-256, each slice's cdhash as codesign reads it) is signed by the installed signer, which asks Noah in
@@ -447,8 +447,8 @@ size="$(stat -f %z "$dir/Sill.zip")"
 echo "== checking the app in it"
 mkdir "$dir/unpacked"
 ditto -x -k --noqtn --norsrc --noextattr "$dir/Sill.zip" "$dir/unpacked"
-[ "$(ls -A "$dir/unpacked")" = "Sill.app" ] || die "Sill.zip holds more than Sill.app: $(ls -A "$dir/unpacked" | tr '\n' ' ')"
-app="$dir/unpacked/Sill.app"
+[ "$(ls -A "$dir/unpacked")" = "Sill Voice.app" ] || die "Sill.zip holds more than Sill Voice.app: $(ls -A "$dir/unpacked" | tr '\n' ' ')"
+app="$dir/unpacked/Sill Voice.app"
 plist="$app/Contents/Info.plist"
 # A nightly is never signed as a release (the third security pass's N10 e): a nightly of the tag's commit would
 # otherwise pass every other check.
@@ -470,7 +470,7 @@ if [ "$built_from" != "$commit" ]; then
 fi
 echo "  built from $commit, the commit of your $tag and of GitHub's"
 cdargs=()
-for arch in $(lipo -archs "$app/Contents/MacOS/Sill"); do
+for arch in $(lipo -archs "$app/Contents/MacOS/SillVoice"); do
     case "$arch" in arm64|x86_64) ;; *) die "a slice Update Now doesn't know: $arch" ;; esac
     h="$(codesign -dvvv --arch "$arch" "$app" 2>&1 | sed -n 's/^CDHash=//p')"
     [[ "$h" =~ ^[0-9a-f]{40}$ ]] || die "no cdhash for $arch"

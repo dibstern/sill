@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import SillHostCore
 import StreamProtocol
@@ -105,12 +106,12 @@ enum StatusText {
         let request = pairingRequest(s.remote, now: now)
         if let request { attention.append(request) }
         if let at = s.remote?.olderDeviceAt, now.timeIntervalSince(at) < olderDeviceShownFor {
-            attention.append(.init(title: "An iPhone or iPad Needs Sill Updated", subtitle: "It tried to connect with an older Sill.",
+            attention.append(.init(title: "An iPhone or iPad Needs Sill Voice Updated", subtitle: "It tried to connect with an older Sill Voice.",
                                    action: .none))
         }
         let homeDoorClosed = homeDoorUnavailable(s.remote)
         if homeDoorClosed {
-            attention.append(.init(title: "Devices Can’t Connect", subtitle: "Sill couldn’t use its key in your keychain.",
+            attention.append(.init(title: "Devices Can’t Connect", subtitle: "Sill Voice couldn’t use its key in your keychain.",
                                    action: .showDevices))
         }
         // The macOS firewall blocks Sill (FirewallRule): its line and command are in Settings › General.
@@ -143,7 +144,7 @@ enum StatusText {
                                   source: sourceRow(s), devices: s.devices.map(deviceRow), attention: attention,
                                   virtualDisplayNote: virtualDisplayNote(s),
                                   virtualDesktopNote: virtualDesktopNote(s, on: virtualDesktopOn),
-                                  tooltip: "Sill — \(header)", accessibilityLabel: "Sill, \(header)",
+                                  tooltip: "Sill Voice — \(header)", accessibilityLabel: "Sill Voice, \(header)",
                                   advertisedName: name, remoteAccessNote: remoteAccessNote(s.remote),
                                   canPair: s.remote.map { $0.identityProblem == nil } ?? false, away: s.away)
     }
@@ -179,7 +180,7 @@ enum StatusText {
     }
 
     /// The Remote Access… item's subtitle: "Off", "On · Tailscale", "On · Tailscale and the
-    /// internet", "On · no VPN on this Mac", "Port 7455 is in use" or "Unavailable: the keychain
+    /// internet", "On · no VPN on this Mac", "Port 7465 is in use" or "Unavailable: the keychain
     /// couldn’t be used".
     static func remoteAccessNote(_ r: RemoteStatus?) -> String? {
         guard let r else { return nil }
@@ -200,21 +201,21 @@ enum StatusText {
     /// The header and its explanation; the first match wins.
     private static func headline(_ s: HostStatusSnapshot, _ permissions: PermissionState, _ startupError: String?,
                                  _ hasCoordinator: Bool) -> (String, String?) {
-        if let startupError { return ("Sill Couldn’t Start", startupError) }
+        if let startupError { return ("Sill Voice Couldn’t Start", startupError) }
         if !hasCoordinator { return ("Starting…", nil) }
         // No listener at all (fail closed): no device can find or reach this Mac.
         if homeDoorUnavailable(s.remote) {
             return ("Not Visible on the Network",
-                    "Sill couldn’t use its key in your keychain. Quit Sill and open it again, and choose Always Allow if the keychain asks.")
+                    "Sill Voice couldn’t use its key in your keychain. Quit Sill Voice and open it again, and choose Always Allow if the keychain asks.")
         }
         switch s.network {
         case .starting:
             return ("Starting…", nil)
         case .failed(let error):
-            return ("Not Visible on the Network", "\(error). Quit and reopen Sill to try again.")
+            return ("Not Visible on the Network", "\(error). Quit and reopen Sill Voice to try again.")
         case .waiting:
             return ("Waiting for the Network",
-                    "Sill appears on your iPhone and iPad once this Mac is on Wi-Fi or Ethernet and Local Network access is allowed.")
+                    "Sill Voice appears on your iPhone and iPad once this Mac is on Wi-Fi or Ethernet and Local Network access is allowed.")
         case .notAdvertised(let port):
             return ("Test Pattern Mode", "Not advertised; test clients connect to port \(port).")
         case .registering, .advertising:
@@ -235,7 +236,7 @@ enum StatusText {
             return ("\(connected) Connected", s.offConsoleView ? offConsoleViewSubtitle : s.captureNote ?? pick)
         }
         if case .advertising(let name) = s.network {
-            return ("Waiting for a Device", "Open Sill on your iPhone or iPad. This Mac appears as “\(name)”.")
+            return ("Waiting for a Device", "Open Sill Voice on your iPhone or iPad. This Mac appears as “\(name)”.")
         }
         return ("Waiting for a Device", "Registering on the local network…")
     }
@@ -307,15 +308,15 @@ enum StatusText {
     /// made when a device shows the Desktop, and kept, devices or not, until a real screen has worked two seconds
     /// (HeadlessDesktopPolicy.Watch.release), the switch is turned off or Sill quits. Off console it goes too, and comes
     /// back with the session: too rare for the footnote.
-    static let noScreenFootnote = "When this Mac has no working screen, such as a MacBook with its lid closed and nothing attached, Sill gives it a display of its own when a device shows the Desktop, the size of that device, so you can see the login screen and type your password. The display stays after the device disconnects, until a screen works again, you turn this off, or you quit Sill."
+    static let noScreenFootnote = "When this Mac has no working screen, such as a MacBook with its lid closed and nothing attached, Sill Voice gives it a display of its own when a device shows the Desktop, the size of that device, so you can see the login screen and type your password. The display stays after the device disconnects, until a screen works again, you turn this off, or you quit Sill Voice."
 
     /// Settings › Virtual Display's status while the guard for #380 holds (DisplayMakeGuard), with Try Again.
-    static let displayGuardHeld = "Sill stopped twice while making its display, so it makes none by itself now."
+    static let displayGuardHeld = "Sill Voice stopped twice while making its display, so it makes none by itself now."
 
     /// The card's title for the Desktop on Sill's own display: "Sill’s display · 1218×800".
     static func sillDisplayTitle(_ d: HostStatusSnapshot.SillDisplay?) -> String {
-        guard let d else { return "Sill’s display" }
-        return "Sill’s display · \(d.widthPt)×\(d.heightPt)"
+        guard let d else { return "Sill Voice’s display" }
+        return "Sill Voice’s display · \(d.widthPt)×\(d.heightPt)"
     }
 
     /// Settings › Virtual Display's "Sill’s display" row while it exists: "1218 × 800 for iPad (iPad14,1), streaming now"

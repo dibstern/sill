@@ -342,8 +342,8 @@ def run_paired(out):
            "SILL_TEST_POINTER_PATH": path}
     h = Host(out, "paired", env, args=["--pairing"])
     h.at(1.0)
-    _, line = h.first(r"sill://pair")
-    link = re.search(r"(sill://pair\S+)", line or "")
+    _, line = h.first(r"sillvoice://pair")
+    link = re.search(r"(sillvoice://pair\S+)", line or "")
     if not link: h.stop(); verdict(False, "the host printed no pairing link"); return
     idp, idu = os.path.join(out, "paired.idP"), os.path.join(out, "paired.idU")
     pair = subprocess.run([sys.executable, "-I", CLIENT, h.port, "2", "none", f"--pair-url={link.group(1)}", f"--identity={idp}"],

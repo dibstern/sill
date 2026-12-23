@@ -1,10 +1,12 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
+import CoreFoundation
 import Foundation
 
 /// This app's version and build as its bundle says them (CFBundleShortVersionString and
 /// CFBundleVersion), at the bottom of the connect screen and of the Settings panel (Noah, 2026-11-11:
 /// "a version identifier (e.g. 0.6.1. (1304)) at the bottom of the app in the connection screen and at
-/// the bottom of settings"; docs/version-label-plan.md): "Sill 0.6.2 (1400)", the form Sill for Mac's
-/// Settings › General ends with, and to VoiceOver "Sill version 0.6.2, build 1400".
+/// the bottom of settings"; docs/version-label-plan.md): "Sill Voice 0.6.2 (1400)", the form Sill Voice for Mac's
+/// Settings › General ends with, and to VoiceOver "Sill Voice version 0.6.2, build 1400".
 ///
 /// A Release, TestFlight or nightly build's number is its commit count (`Scripts/release-ios.sh
 /// --build-number`); a build from Xcode says the project's own (4). Whatever the bundle says is shown,
@@ -30,19 +32,19 @@ struct VersionLabel: Equatable {
         self.init(version: info?["CFBundleShortVersionString"], build: info?["CFBundleVersion"])
     }
 
-    /// The words shown, and copied: "Sill 0.6.2 (1400)"; "Sill 0.6.2" without a build, "Sill (1400)"
+    /// The words shown, and copied: "Sill Voice 0.6.2 (1400)"; "Sill Voice 0.6.2" without a build, "Sill Voice (1400)"
     /// without a version.
     var text: String {
-        var words = "Sill"
+        var words = "Sill Voice"
         if let version { words += " \(version)" }
         if let build { words += " (\(build))" }
         return words
     }
 
-    /// The words VoiceOver says: "Sill version 0.6.2, build 1400"; "Sill version 0.6.2" without a
-    /// build, "Sill, build 1400" without a version.
+    /// The words VoiceOver says: "Sill Voice version 0.6.2, build 1400"; "Sill Voice version 0.6.2" without a
+    /// build, "Sill Voice, build 1400" without a version.
     var spoken: String {
-        var words = "Sill"
+        var words = "Sill Voice"
         if let version { words += " version \(version)" }
         if let build { words += ", build \(build)" }
         return words

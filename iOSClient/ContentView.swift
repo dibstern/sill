@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import SwiftUI
 import Network
 import StreamProtocol
@@ -54,7 +55,7 @@ struct ContentView: View {
             Self.orientFromLaunchArgument()      // -SillOrientation landscape|portrait
             #endif
         }
-        // sill://pair from the Camera, Messages or `xcrun simctl openurl`: a confirmation first.
+        // sillvoice://pair from the Camera, Messages or `xcrun simctl openurl`: a confirmation first.
         .onOpenURL { client.handleOpenURL($0) }
     }
 
@@ -494,7 +495,7 @@ struct ContentView: View {
 ///   rows), `methods` (a row ending in each word: Wired, Wi-Fi, none, Direct, and long names) or
 ///   `denied` (Local Network access denied: the status says what to do, no hint); `update` (a Mac
 ///   refused this version: "Update Sill on your iPad to keep using Mac mini. It needs version 1.2
-///   or later." as the status line above a Wi‑Fi row, and "Update Sill in the App Store" under it
+///   or later." as the status line above a Wi‑Fi row, and "Update Sill Voice in the App Store" under it
 ///   when `-SillAppStoreURL https://apps.apple.com/app/id000000000` gives the link an address) or
 ///   `notice` (a goodbye reason this build does not know: the Mac's two-line message, no link);
 ///   or remote access's: `remote` (Remote rows), `addmac`, `addcode`, `addcodeerror`, `pairing`,
@@ -548,11 +549,11 @@ struct ContentView: View {
 ///   unsaved Mac whose door asks for pairing); `-SillForgetHomeTLS 1` (dial an older Sill.app
 ///   plainly again); `-SillCableTest 1` (this device's path counts as the USB cable for the ask);
 ///   and for the gates, which drive no UI: `-SillTapRow <name prefix>` (taps that row once, as soon
-///   as it is listed), `-SillHomeCode <digits>` and `-SillHomeLink <sill://pair…>` (typed into, or
+///   as it is listed), `-SillHomeCode <digits>` and `-SillHomeLink <sillvoice://pair…>` (typed into, or
 ///   scanned by, the home card once the Mac shows its code), `-SillOverlayCode <digits>` (Pair This
 ///   iPad… with that code, once, over a session at home over TLS).
 /// * Real pairing, in the normal app and under `-SillLive 1` (not the mock): `-SillPairURL
-///   '<sill://pair…>'` pairs with that link at launch, without the confirmation, at the link's own
+///   '<sillvoice://pair…>'` pairs with that link at launch, without the confirmation, at the link's own
 ///   addresses only, as Add a Mac… does (a link with none, a home-only one, pairs nothing): a
 ///   confirmed link tries the home rows first, which the gates reach with `-SillTapRow` and
 ///   `-SillHomeLink` above; `-SillPairCode
@@ -1132,7 +1133,7 @@ enum InputScript {
         guard let endpoint, isLoopback(endpoint) else {
             return "the session was not dialled to a loopback address (-SillConnect 127.0.0.1:PORT)"
         }
-        if let hostVersion { return "the host says it is Sill \(hostVersion), which posts input to this Mac" }
+        if let hostVersion { return "the host says it is Sill Voice \(hostVersion), which posts input to this Mac" }
         return nil
     }
 
@@ -1552,6 +1553,10 @@ struct ConnectScreen: View {
             // column. Vertically it is still centred (ColumnOverFooter): what adds height moves it up
             // by half as much. It wraps, never truncates, under the home card ("Pair with" and a
             // long Mac name).
+            Label("Sill Voice", systemImage: "waveform")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Palette.accent)
+                .padding(.horizontal, 10)
             Text(title)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Palette.text)
@@ -1643,7 +1648,7 @@ struct ConnectScreen: View {
         // before Sill's App Store address is known (SillLinks): the words say what to do anyway.
         if let notice = client.notice, notice.storeLink, notice.text == client.status, let url = SillLinks.appStore {
             Link(destination: url) {
-                Text("Update Sill in the App Store")
+                Text("Update Sill Voice in the App Store")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Palette.accent)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -1688,7 +1693,7 @@ struct ConnectScreen: View {
         }
 
         if client.showsNearbyHint {
-            Text("Your Mac has to be on the same Wi\u{2011}Fi network as this \(device), or have Direct Wireless Connection turned on in Sill. Away from home, add it once with a code from your Mac.")
+            Text("Your Mac has to be on the same Wi\u{2011}Fi network as this \(device), or have Direct Wireless Connection turned on in Sill Voice. Away from home, add it once with a code from your Mac.")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2011,7 +2016,7 @@ struct ConnectScreen: View {
     }
 
     private var needsMac: some View {
-        Text("Needs the free Sill app on your Mac.")
+        Text("Requires Sill Voice on your Mac.")
             .foregroundStyle(Palette.muted)
             .fixedSize(horizontal: false, vertical: true)
     }

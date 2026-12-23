@@ -99,10 +99,10 @@ final class PrivacyWatchdog: @unchecked Sendable {
     /// Seconds on a clock that stops while the Mac sleeps.
     static func uptime() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
-    /// Where the last reopening is remembered (seconds since 1970): ~/Library/Application Support/Sill/privacy-watchdog.
+    /// Where the last reopening is remembered (seconds since 1970): ~/Library/Application Support/Sill Voice/privacy-watchdog.
     private static var recordURL: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Sill", isDirectory: true).appendingPathComponent("privacy-watchdog")
+            .appendingPathComponent("Sill Voice", isDirectory: true).appendingPathComponent("privacy-watchdog")
     }
 
     /// When the watchdog last opened Sill again; nil for never. Sill.app only (PrivacyScreen reads it at launch).

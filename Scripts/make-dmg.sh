@@ -1,6 +1,6 @@
 #!/bin/bash
 # Modified for the independent Sill Voice fork. See NOTICE.
-# Makes Sill.dmg, the disk image Sill for Mac is downloaded in: its window shows Sill.app beside a
+# Makes Sill.dmg, the disk image Sill for Mac is downloaded in: its window shows Sill Voice.app beside a
 # link to Applications, over a background with an arrow from the one to the other, so installing is
 # the drag every Mac app asks for. Scripts/release.sh makes it from the notarized, stapled app and
 # signs it with the same Developer ID; the release workflow's verify job, from the ad hoc app.
@@ -8,7 +8,7 @@
 #   Scripts/make-dmg.sh --sign IDENTITY APP DMG
 #       IDENTITY is a Developer ID Application identity as codesign takes it (its name, part of it,
 #       or its SHA-1 hash), or - to sign ad hoc (the release workflow's verify job has no identity).
-#       APP is a signed Sill.app; DMG the image to write, replaced if it exists.
+#       APP is a signed Sill Voice.app; DMG the image to write, replaced if it exists.
 #   Scripts/make-dmg.sh --prepare
 #       only compiles the layout tool and renders the background (both cached in .build/dmg), so
 #       release.sh finds a problem with either before it sends anything to Apple.
@@ -30,7 +30,7 @@
 #   background's alias leading to the picture wherever the image is mounted, the picture's sizes,
 #   the volume icon. Window: design/DMGBackground.svg's 660 x 400 points plus macOS 27's 32-point
 #   title bar (DMGLayout.titleBar says why), icon view, no toolbar, sidebar or status bar, 128-point
-#   icons, Sill.app at (170, 180) and Applications at (490, 180), the ends of the SVG's arrow;
+#   icons, Sill Voice.app at (170, 180) and Applications at (490, 180), the ends of the SVG's arrow;
 #   .background and .VolumeIcon.icns placed below the window, for anyone who shows hidden files.
 #   Tests/checks/dmg-layout checks the layout tool's .DS_Store and alias against these numbers.
 # - The background: design/DMGBackground.svg, rendered by Quick Look at 660 and 1320 pixels wide
@@ -40,9 +40,9 @@
 # - The volume's icon: the app's AppIcon.icns (make-app.sh's, masked like the app icon) as
 #   .VolumeIcon.icns, with the custom-icon flag on the volume's root.
 # - The image is signed last (codesign, identifier com.dibstern.sillvoice.dmg), then checked: hdiutil
-#   verify, codesign --verify, and mounted read-only: exactly Sill.app, Applications (a link to
+#   verify, codesign --verify, and mounted read-only: exactly Sill Voice.app, Applications (a link to
 #   /Applications), .background, .VolumeIcon.icns and .DS_Store at its root, the layout, and a
-#   Sill.app that passes codesign --verify --deep --strict and is byte for byte the APP given
+#   Sill Voice.app that passes codesign --verify --deep --strict and is byte for byte the APP given
 #   (the stapled ticket included). release.sh then has Apple notarize the image and staples it.
 #
 # The image is attached without Finder seeing it (-nobrowse) and mounted in a new folder in the
@@ -61,10 +61,10 @@ edge=ffffff             # the SVG's every edge: shown where the window is larger
 layout=(
     --window "$window" --position "$position" --icon-size "$icon_size" --text-size "$text_size"
     --background .background/background.tiff --background-color "$edge"
-    --item Sill.app=170,180 --item Applications=490,180
+    --item "Sill Voice.app=170,180" --item Applications=490,180
     --hidden .background --hidden .VolumeIcon.icns
 )
-expected_root=".DS_Store .VolumeIcon.icns .background Applications Sill.app"
+expected_root="$(printf '%s\n' .DS_Store .VolumeIcon.icns .background Applications 'Sill Voice.app' | LC_ALL=C sort)"
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -225,7 +225,7 @@ main() {
         "$work/rw.dmg" >/dev/null || fail "hdiutil can't create a ${megs} MB HFS+ image"
     attach "$work/rw.dmg" rw
     local writable="$mounted" writable_device="$device"
-    ditto "$app" "$writable/Sill.app"
+    ditto "$app" "$writable/Sill Voice.app"
     ln -s /Applications "$writable/Applications"
     mkdir "$writable/.background"
     cp .build/dmg/background.tiff "$writable/.background/background.tiff"
@@ -264,16 +264,16 @@ check_image() {
 
     attach "$image" ro
     root="$(ls -A "$mounted" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-    [ "$root" = "$(tr ' ' '\n' <<<"$expected_root" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')" ] \
+    [ "$root" = "$(printf '%s\n' "$expected_root" | tr '\n' ' ' | sed 's/ $//')" ] \
         || fail "the image holds '$root', not '$expected_root'"
     [ -L "$mounted/Applications" ] && [ "$(readlink "$mounted/Applications")" = /Applications ] \
         || fail "the image's Applications is not a link to /Applications"
     "$tool" check "$mounted" "${layout[@]}"
-    codesign --verify --deep --strict "$mounted/Sill.app" 2>/dev/null || fail "the image's Sill.app doesn't pass codesign --verify --deep --strict"
-    diff -r "$app" "$mounted/Sill.app" >/dev/null || fail "the image's Sill.app differs from $app"
+    codesign --verify --deep --strict "$mounted/Sill Voice.app" 2>/dev/null || fail "the image's Sill Voice.app doesn't pass codesign --verify --deep --strict"
+    diff -r "$app" "$mounted/Sill Voice.app" >/dev/null || fail "the image's Sill Voice.app differs from $app"
     local volume
     volume="$(df -k "$mounted" | awk 'NR == 2 { printf "%.1f MB used of %.1f MB", $3 / 1024, $2 / 1024 }')"
-    echo "Sill.app is $app's, byte for byte, and passes codesign; the volume: $volume; the image's signature: ${signer:-ad hoc}."
+    echo "Sill Voice.app is $app's, byte for byte, and passes codesign; the volume: $volume; the image's signature: ${signer:-ad hoc}."
     detach "$device" || fail "hdiutil can't detach $image"
 }
 

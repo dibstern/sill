@@ -10,7 +10,7 @@ public struct ParsedAddress: Hashable, Sendable {
     /// "100.101.102.103", "fd7a:115c:a1e0::1234" (no brackets, compressed, lowercase) or
     /// "mac-mini.tail1234.ts.net" (as typed).
     public var host: String
-    /// Nil: the Mac's remote port applies (7455 when unknown).
+    /// Nil: the Mac's remote port applies (7465 when unknown).
     public var port: Int?
     public var kind: Kind
 
@@ -50,7 +50,7 @@ public enum AddressParser {
         case name
         /// A port outside 1–65535, or not decimal digits.
         case port
-        /// A `sill://` link: the caller hands the whole text to `PairLink.parse`.
+        /// A `sillvoice://` link: the caller hands the whole text to `PairLink.parse`.
         case pairingLink
     }
 
@@ -58,7 +58,7 @@ public enum AddressParser {
     public static func parse(_ raw: String) -> Result<ParsedAddress, Failure> {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return .failure(.empty) }
-        if s.lowercased().hasPrefix("sill:") { return .failure(.pairingLink) }
+        if s.lowercased().hasPrefix("sillvoice:") { return .failure(.pairingLink) }
         if s.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || $0.value == 0x7F }) {
             return .failure(.malformed)
         }

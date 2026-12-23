@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 // H3 (step 4, device): DiscoveryPolicy's home rules and SavedMacs against StreamProtocol's own
 // values (the wire's strings, a real kind 20, a real TXT tag), then pairing at home walked end to end
 // through the pure rules, as StreamClient chains them: a Mac's row, a tap, the ask and its answer, the
@@ -171,7 +172,7 @@ for close in closes { for byThisProof in [true, false] {
     quietAll += 1
     let reason = PairingWindow.closedReason(close, stoppedByThisProof: byThisProof)
     let words = cardWords(reason)
-    let menuFirst = words.contains("choose Pair iPhone or iPad\u{2026} in the Sill menu, then tap Mac mini again")
+    let menuFirst = words.contains("choose Pair iPhone or iPad\u{2026} in the Sill Voice menu, then tap Mac mini again")
     if AskLimits.quiets(close) ? menuFirst : (menuFirst || words.hasSuffix("for a new one.")) { quietHonest += 1 }
     else { print("  \(close) (\(byThisProof)): \(reason) → \(words)") }
 } }

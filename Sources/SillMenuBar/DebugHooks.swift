@@ -607,7 +607,7 @@ enum DebugHooks {
         }
         for sample in remotePaneSamples() {
             let pane = RemoteAccessPane(status: sample.status, remoteAccess: .constant(sample.status.remoteAccess),
-                                        internetAccess: .constant(sample.status.internetAccess), port: 7455,
+                                        internetAccess: .constant(sample.status.internetAccess), port: 7465,
                                         addressName: sample.status.addressName, actions: RemoteAccessPane.Actions())
                 .formStyle(.grouped)
                 .frame(width: 520)
@@ -766,10 +766,10 @@ enum DebugHooks {
         remote.devices = [HostStatusSnapshot.Device(id: ObjectIdentifier(tokens[0]), endpoint: "100.84.3.2:61022",
                                                     name: "iPad (iPad14,1)", fps: 60, frameAgeMs: 41, rttMs: 48,
                                                     remoteRoute: "through Tailscale")]
-        remote.remote = RemoteStatus(remoteAccess: true, listener: .listening(7455), addresses: tailscaleAddresses,
+        remote.remote = RemoteStatus(remoteAccess: true, listener: .listening(7465), addresses: tailscaleAddresses,
                                      lanAddress: "192.168.1.20")
         var taken = list.first { $0.name == "idle" }?.snapshot ?? HostStatusSnapshot()
-        taken.remote = RemoteStatus(remoteAccess: true, listener: .portInUse(7455), lanAddress: "192.168.1.20")
+        taken.remote = RemoteStatus(remoteAccess: true, listener: .portInUse(7465), lanAddress: "192.168.1.20")
         list.append(Sample(name: "remote-device", snapshot: remote))
         list.append(Sample(name: "remote-port-in-use", snapshot: taken))
         // The same device while the away quality runs (docs/remote-bundle-plan.md §5.7): the menu's
@@ -922,7 +922,7 @@ enum DebugHooks {
         s.devices = [HostStatusSnapshot.Device(id: ObjectIdentifier(tokens[0]), endpoint: "100.84.3.2:61022",
                                                name: "iPad (iPad14,1)", fps: 60, frameAgeMs: 41, rttMs: 48,
                                                remoteRoute: "through Tailscale")]
-        s.remote = RemoteStatus(remoteAccess: true, listener: .listening(7455), addresses: tailscaleAddresses,
+        s.remote = RemoteStatus(remoteAccess: true, listener: .listening(7465), addresses: tailscaleAddresses,
                                 lanAddress: "192.168.1.20")
         return s
     }
@@ -1349,7 +1349,7 @@ extension DebugHooks {
             MacAddress(host: "203.0.113.9", kind: MacAddress.internet, via: "Router"),
             MacAddress(host: "2001:db8::20", kind: MacAddress.internet, via: "IPv6"),
         ]
-        func on(_ addresses: [MacAddress], listener: RemoteStatus.Listener = .listening(7455), vpnDown: [String] = [],
+        func on(_ addresses: [MacAddress], listener: RemoteStatus.Listener = .listening(7465), vpnDown: [String] = [],
                 paired: [PairedDeviceSummary] = [ipad, iphone]) -> RemoteStatus {
             RemoteStatus(remoteAccess: true, listener: listener, addresses: addresses, vpnDown: vpnDown,
                          lanAddress: "192.168.1.20", paired: paired)
@@ -1369,7 +1369,7 @@ extension DebugHooks {
             RemotePaneSample(name: "internet", status: internet(.address("203.0.113.9"), internetAddresses)),
             RemotePaneSample(name: "cgnat", status: internet(.carrierNAT("100.72.14.3"), tailscaleAddresses)),
             RemotePaneSample(name: "doublenat", status: internet(.doubleNAT, tailscaleAddresses)),
-            RemotePaneSample(name: "inuse", status: on(tailscaleAddresses, listener: .portInUse(7455))),
+            RemotePaneSample(name: "inuse", status: on(tailscaleAddresses, listener: .portInUse(7465))),
             RemotePaneSample(name: "keychain",
                              status: RemoteStatus(identityProblem: "the key couldn’t be read: The user name or passphrase you entered is not correct.")),
         ]
@@ -1387,7 +1387,7 @@ extension DebugHooks {
     /// SHA-256("mac") vector) and the plan's example code: nothing here pairs anything. The address to
     /// type is Tailscale's name with its IPv4 under it; `novpn` has no VPN, so this network's address;
     /// `othervpn` has a VPN that is not Tailscale, so this network's address with that VPN's IPv4
-    /// under it; `longname` has a long MagicDNS name, 40 characters, on a port other than 7455. Not the
+    /// under it; `longname` has a long MagicDNS name, 40 characters, on a port other than 7465. Not the
     /// longest there can be: LocalHostName allows 63 characters, and from about 46 with a port (52
     /// without) a name wraps after a hyphen, never cut. `asked` and `askednearby` are windows a device
     /// opened by asking at the home door.
@@ -1400,14 +1400,14 @@ extension DebugHooks {
             }
             return PairLink(fingerprint: fingerprint, secret: Data(repeating: 0x16, count: 16), name: "Mac mini", port: port, addresses: parsed)
         }
-        let standard = makeLink(port: 7455, ["192.168.1.20", "mac-mini.tail1234.ts.net", "100.101.102.103"])
+        let standard = makeLink(port: 7465, ["192.168.1.20", "mac-mini.tail1234.ts.net", "100.101.102.103"])
         let expires = previewNow.addingTimeInterval(298)
         func offer(_ requestedBy: String? = nil, link: PairLink? = nil) -> RemoteAccess.PairingOffer {
             let link = link ?? standard
             return RemoteAccess.PairingOffer(url: link.url, code: "482913557208", expiresAt: expires, requestedBy: requestedBy,
                                              port: link.port, again: false)
         }
-        func status(_ pairing: RemoteStatus.Pairing, addresses: [MacAddress]? = nil, port: Int = 7455) -> RemoteStatus {
+        func status(_ pairing: RemoteStatus.Pairing, addresses: [MacAddress]? = nil, port: Int = 7465) -> RemoteStatus {
             RemoteStatus(remoteAccess: true, listener: .listening(port), addresses: addresses ?? tailscaleAddresses,
                          lanAddress: "192.168.1.20", pairing: pairing)
         }
@@ -1419,7 +1419,7 @@ extension DebugHooks {
         let longLink = makeLink(port: 17455, [longName, "100.101.102.103", "fd7a:115c:a1e0::1234", "192.168.1.20"])
         // A window a device opened by asking at the home door: its link names no address.
         func askedOffer(_ who: String, from: String) -> RemoteAccess.PairingOffer {
-            let link = makeLink(port: 7455, [])
+            let link = makeLink(port: 7465, [])
             return RemoteAccess.PairingOffer(url: link.url, code: "482913557208", expiresAt: expires, requestedBy: who,
                                              port: link.port, again: false, byDevice: true, askedFrom: from)
         }
@@ -1438,8 +1438,8 @@ extension DebugHooks {
             PairingSample(name: "stopped", offer: offer(), status: status(.stopped)),
             PairingSample(name: "expired", offer: offer(), status: status(.expired)),
             PairingSample(name: "remoteoff", offer: offer(), status: status(open), remoteAccess: false),
-            PairingSample(name: "novpn", offer: offer(link: makeLink(port: 7455, ["192.168.1.20"])), status: status(open, addresses: wifi)),
-            PairingSample(name: "othervpn", offer: offer(link: makeLink(port: 7455, ["10.8.0.6", "192.168.1.20"])),
+            PairingSample(name: "novpn", offer: offer(link: makeLink(port: 7465, ["192.168.1.20"])), status: status(open, addresses: wifi)),
+            PairingSample(name: "othervpn", offer: offer(link: makeLink(port: 7465, ["10.8.0.6", "192.168.1.20"])),
                           status: status(open, addresses: otherVPN)),
             PairingSample(name: "longname", offer: offer(link: longLink), status: status(open, addresses: long, port: 17455)),
             // Windows a device opened by asking at the home door: its link has no address, the

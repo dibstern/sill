@@ -148,7 +148,7 @@ final class VirtualDisplay {
          heightPt: Int,
          scale: Int = 2,
          refreshHz: Double = 60,
-         vendorID: UInt32 = 0x5111,
+         vendorID: UInt32 = 0x5116,
          productID: UInt32 = 0x0001,
          serialNum: UInt32 = 1,
          otherModes: [ModeSize] = [],

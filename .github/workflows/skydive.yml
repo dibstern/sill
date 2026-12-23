@@ -32,6 +32,10 @@ jobs:
           fallback: 'false'
       - name: Check framing, host consent, audio routing and conversion
         run: |
+          Tests/voice-signing/run.sh
+          Tests/voice-device/run.sh
+          swiftc -parse-as-library Sources/SillMenuBar/StatusGlyph.swift Tests/voice-status/Checks.swift -o "$RUNNER_TEMP/voice-status"
+          "$RUNNER_TEMP/voice-status"
           Tests/voice/run.sh
           Tests/voice-host/run.sh
           Tests/voice-input/run.sh
@@ -39,9 +43,14 @@ jobs:
       - name: Build and check the Mac host
         run: |
           SILL_SIGN_IDENTITY=- Scripts/make-app.sh
-          codesign --verify --strict --verbose .build/Sill.app
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' .build/Sill.app/Contents/Info.plist)" = com.dibstern.sillvoice.mac
-          test "$(/usr/libexec/PlistBuddy -c 'Print :SillCommit' .build/Sill.app/Contents/Info.plist)" = "$GITHUB_SHA"
+          app=".build/Sill Voice.app"
+          codesign --verify --strict --verbose "$app"
+          test -f "$app/Contents/Resources/Assets.car"
+          test -f "$app/Contents/Resources/AppIcon.icns"
+          test -x "$app/Contents/MacOS/SillVoice"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Sill Voice"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.dibstern.sillvoice.mac
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SillCommit' "$app/Contents/Info.plist")" = "$GITHUB_SHA"
       - uses: ./.github/actions/select-xcode
         with:
           version: '27.1'
@@ -55,14 +64,16 @@ jobs:
             CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" archive
           plist="$archive/Products/Applications/Sill.app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.dibstern.sillvoice
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")" = "Sill Voice"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSBonjourServices:0' "$plist")" = "_sillvoice._tcp"
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist"
       - name: Package for personal signing
         run: |
           out="$RUNNER_TEMP/Sill-Voice"
           mkdir -p "$out"
-          ditto .build/Sill.app "$out/Sill.app"
+          ditto ".build/Sill Voice.app" "$out/Sill Voice.app"
           ditto "$RUNNER_TEMP/Sill.xcarchive" "$out/Sill.xcarchive"
-          cp Scripts/Sign-Voice.command VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
+          cp Scripts/Sign-Voice.command Scripts/voice-signing.py Scripts/voice-device.py VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
           echo "$GITHUB_SHA" > "$out/COMMIT"
           cd "$RUNNER_TEMP"
           ditto -c -k --keepParent --sequesterRsrc Sill-Voice Sill-Voice-Apple.zip
@@ -93,6 +104,10 @@ jobs:
           fallback: 'false'
       - name: Check Sill compatibility and update trust
         run: |
+          Tests/checks/app-icon/run.sh
+          Tests/checks/home-device/run.sh
+          Tests/checks/version-label/run.sh
+          Tests/checks/policy/run.sh
           Tests/checks/protocol/run.sh
           for check in duo hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
             "Tests/checks/$check/run.sh"

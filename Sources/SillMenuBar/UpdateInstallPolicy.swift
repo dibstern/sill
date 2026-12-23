@@ -1233,7 +1233,7 @@ enum UpdateInstallPolicy {
 extension UpdateInstallPolicy.Trust {
     /// The only Trust Sill.app uses.
     static let release = UpdateInstallPolicy.Trust(
-        signer: UpdateInstallPolicy.pinnedRequirement, notarized: true, bundleName: "Sill.app", executable: "Sill",
+        signer: UpdateInstallPolicy.pinnedRequirement, notarized: true, bundleName: "Sill Voice.app", executable: "SillVoice",
         identifier: "com.dibstern.sillvoice.mac", teamID: "VOICE_TEAM", stapledTicket: true, hardenedRuntime: true,
         runningRequirement: true,
         entitlements: [.string(key: "com.apple.application-identifier", value: "VOICE_TEAM.com.dibstern.sillvoice.mac"),

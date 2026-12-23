@@ -1,10 +1,10 @@
 #!/bin/bash
 # Modified for the independent Sill Voice fork. See NOTICE.
-# Builds Sill.app, the menu bar Mac host, from this SwiftPM package.
+# Builds Sill Voice.app, the menu bar Mac host, from this SwiftPM package.
 #
-#   Scripts/make-app.sh                    .build/Sill.app, signed with your Apple Development identity
+#   Scripts/make-app.sh                    .build/Sill Voice.app, signed with your Apple Development identity
 #   SILL_UNIVERSAL=1 Scripts/make-app.sh   …for Apple silicon and Intel Macs (arm64 and x86_64; #62)
-#   Scripts/make-app.sh --install          …then replace /Applications/Sill.app (a running copy quits first)
+#   Scripts/make-app.sh --install          …then replace /Applications/Sill Voice.app (quit the previous Sill Voice first)
 #   Scripts/make-app.sh --install --open   …and launch it: Noah's one command after any change
 #   SILL_SIGN_IDENTITY='Developer ID Application: … (VOICE_TEAM)' Scripts/make-app.sh --release
 #                                          (M6; refused unless HEAD carries the tag v‹version› and
@@ -44,7 +44,7 @@ if [ "$release" = 1 ] && [ -z "${SILL_SIGN_IDENTITY:-}" ]; then
     exit 2
 fi
 # A release is built only from the commit its tag names: the tag is "v" + Packaging/Info.plist's
-# CFBundleShortVersionString (v0.4.0 for 0.4.0), and every Sill.app's update check compares the
+# CFBundleShortVersionString (v0.4.0 for 0.4.0), and every Sill Voice.app's update check compares the
 # latest release's tag on GitHub with the version it runs (Sources/SillMenuBar/UpdatePolicy.swift).
 # A rehearsal (release.sh --dry-run, which sets SILL_RELEASE_DRY_RUN=1) builds any commit and only
 # warns: its zip is never notarized, so it is never published. A nightly (release.sh --nightly, which
@@ -68,7 +68,7 @@ fi
 
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Packaging/Info.plist)"
 
-# SILL_UNIVERSAL=1: one Sill.app for Apple silicon and Intel Macs (#62), one build per architecture
+# SILL_UNIVERSAL=1: one Sill Voice.app for Apple silicon and Intel Macs (#62), one build per architecture
 # joined with lipo. Not one `swift build --arch arm64 --arch x86_64`: that needs Xcode's XCBuild, and
 # the Command Line Tools alone must still build this. Each architecture has its own scratch path: in
 # one shared .build, every switch of triple costs a relink (16 s measured), so no rebuild stays at
@@ -88,8 +88,8 @@ else
     swift build -c release --product SillMenuBar
     bin="$(swift build -c release --product SillMenuBar --show-bin-path)"
 fi
-app=.build/Sill.app
-stage=.build/Sill.app.partial      # assembled aside, so a failed run never leaves half a bundle
+app=".build/Sill Voice.app"
+stage=".build/Sill Voice.app.partial"      # assembled aside, so a failed run never leaves half a bundle
 rm -rf "$stage"
 mkdir -p "$stage/Contents/MacOS" "$stage/Contents/Resources"
 # The executable, with the SDK it was compiled against recorded in it. SwiftPM links without
@@ -99,13 +99,13 @@ mkdir -p "$stage/Contents/MacOS" "$stage/Contents/Resources"
 # minos from the binary, sdk from the SDK in use. The signature this breaks is replaced below.
 minos="$(xcrun vtool -show-build "$bin/SillMenuBar" | awk '$1 == "minos" && !found { print $2; found = 1 }')"
 xcrun vtool -set-build-version macos "${minos:?vtool reported no deployment target for $bin/SillMenuBar}" \
-    "$(xcrun --sdk macosx --show-sdk-version)" -output "$stage/Contents/MacOS/Sill" "$bin/SillMenuBar"
+    "$(xcrun --sdk macosx --show-sdk-version)" -output "$stage/Contents/MacOS/SillVoice" "$bin/SillMenuBar"
 cp Packaging/Info.plist "$stage/Contents/Info.plist"
 build_number="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$stage/Contents/Info.plist"
 # The commit this Sill is built from, sealed by its code signature (docs/one-click-update-plan.md §12d, R1):
 # Scripts/sign-update.sh signs a release only when its app names the commit of the tag whose trust it read.
-# "+changes" when the files that make Sill.app differ from that commit; nothing outside a git checkout.
+# "+changes" when the files that make Sill Voice.app differ from that commit; nothing outside a git checkout.
 if built_from="$(git rev-parse --verify -q HEAD 2>/dev/null)"; then
     [ -z "$(git status --porcelain -- Package.swift Sources Packaging design Scripts/make-app.sh 2>/dev/null)" ] || built_from="$built_from+changes"
     /usr/libexec/PlistBuddy -c "Add :SillCommit string $built_from" "$stage/Contents/Info.plist"
@@ -117,43 +117,18 @@ if [ "${SILL_RELEASE_NIGHTLY:-}" = 1 ]; then
 fi
 printf 'APPL????' > "$stage/Contents/PkgInfo"
 
-# The icon. Packaging/AppIcon.icon, the Icon Composer document both apps use (design/AppIcon.svg's
-# iMac and iPad in layers, so the system draws them in Liquid Glass; design/README.md), goes to
-# actool, the compiler Xcode uses, which turns it into Assets.car (macOS 26+ masks and lights it)
-# plus an AppIcon.icns masked for macOS 14–15; a legacy .icns alone shows shrunk inside a grey tile
-# (seen on macOS 27). Sill for Mac keeps this one icon: the iOS app's alternate icons
-# (Packaging/AppIconCommunity.icon) are not compiled here. Without that document, Quick Look renders
-# design/AppIcon.svg, the flat original, as the one layer of a generated one. Cached in .build/icon
-# until the SVG, that document or this script changes.
-icon_out="$PWD/.build/icon"   # absolute: actool resolves relative paths in its helper's directory, not ours
-if [ ! -f "$icon_out/compiled/Assets.car" ] || [ design/AppIcon.svg -nt "$icon_out/compiled/Assets.car" ] \
+# Both the Mac and iPhone use this same Icon Composer document. Refuse to
+# ship a generic icon or fall back to the upstream artwork on build failure.
+icon_out="$PWD/.build/icon"
+doc="$PWD/Packaging/AppIcon.icon"
+if [ ! -f "$icon_out/compiled/Assets.car" ] || [ ! -f "$icon_out/compiled/AppIcon.icns" ] \
    || [ "$0" -nt "$icon_out/compiled/Assets.car" ] \
-   || { [ -d Packaging/AppIcon.icon ] && [ -n "$(find Packaging/AppIcon.icon -newer "$icon_out/compiled/Assets.car" 2>/dev/null)" ]; }; then
+   || [ -n "$(find "$doc" -newer "$icon_out/compiled/Assets.car")" ]; then
     rm -rf "$icon_out"; mkdir -p "$icon_out/compiled"
-    if [ -d Packaging/AppIcon.icon ]; then
-        doc="$PWD/Packaging/AppIcon.icon"
-    else
-        doc="$icon_out/AppIcon.icon"
-        mkdir -p "$doc/Assets"
-        qlmanage -t -s 1024 -o "$icon_out" "$PWD/design/AppIcon.svg" >/dev/null 2>&1 || true
-        mv "$icon_out/AppIcon.svg.png" "$doc/Assets/Sill.png" 2>/dev/null || true
-        cat > "$doc/icon.json" <<'JSON'
-{
-  "fill" : { "solid" : "srgb:0.00000,0.00000,0.00000,1.00000" },
-  "groups" : [ { "layers" : [ { "image-name" : "Sill.png", "name" : "Sill" } ] } ],
-  "supported-platforms" : { "squares" : [ "macOS" ] }
-}
-JSON
-    fi
-    if [ -f "$doc/icon.json" ] && { [ "$doc" = "$PWD/Packaging/AppIcon.icon" ] || [ -f "$doc/Assets/Sill.png" ]; }; then
-        xcrun actool --compile "$icon_out/compiled" --platform macosx --minimum-deployment-target 14.0 \
-            --app-icon AppIcon --output-partial-info-plist "$icon_out/partial.plist" "$doc" >/dev/null \
-            || echo "warning: actool could not compile the icon; Sill.app gets the generic icon" >&2
-    else
-        echo "warning: Quick Look did not render design/AppIcon.svg; Sill.app gets the generic icon" >&2
-    fi
+    xcrun actool --compile "$icon_out/compiled" --platform macosx --minimum-deployment-target 14.0 \
+        --app-icon AppIcon --output-partial-info-plist "$icon_out/partial.plist" "$doc"
 fi
-cp "$icon_out"/compiled/* "$stage/Contents/Resources/" 2>/dev/null || true
+cp "$icon_out/compiled/Assets.car" "$icon_out/compiled/AppIcon.icns" "$stage/Contents/Resources/"
 
 # SILL_SIGN_IDENTITY (a name, part of one, or a SHA-1 hash), else the first Apple Development
 # identity in the keychain, by its SHA-1 hash: codesign refuses a name that two valid
@@ -172,7 +147,7 @@ if [ "$release" = 1 ]; then
     #
     # The identity items' keychain (docs/keychain-plan.md): with a Developer ID provisioning profile
     # that authorises the access group, embed it and sign with Packaging/SillRelease.entitlements, so
-    # Sill.app keeps its key and trust list in the data-protection keychain, which no other process
+    # Sill Voice.app keeps its key and trust list in the data-protection keychain, which no other process
     # can pre-create or read. Without the profile, sign without those entitlements: they are
     # profile-restricted, so a build that carried them without a matching profile would pass codesign
     # yet be killed by AMFI at launch. The profile-free build is a valid, notarizable Developer ID
@@ -340,9 +315,9 @@ echo "Built $app, version $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVers
 echo "  identity keychain: ${keychain_note:-login keychain}"
 codesign -d -r- "$app" 2>&1 | sed -n 's/^# *designated => /  designated requirement: /p; s/^designated => /  designated requirement: /p'
 
-dest="${SILL_INSTALL_DIR:-/Applications/Sill Voice}/Sill.app"
+dest="${SILL_INSTALL_DIR:-/Applications}/Sill Voice.app"
 if [ "$install" = 1 ]; then
-    # An iPad build of the iOS client installed on this Mac would also be a Sill.app: never replace
+    # An iPad build of the iOS client installed on this Mac would also be a Sill Voice.app: never replace
     # anything that is not this app.
     if [ -e "$dest" ]; then
         existing="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$dest/Contents/Info.plist" 2>/dev/null || true)"
@@ -353,7 +328,7 @@ if [ "$install" = 1 ]; then
     fi
     mkdir -p "$(dirname "$dest")"
     # Do not signal another Sill installation or a running upstream copy.
-    if /usr/sbin/lsof -t "$dest/Contents/MacOS/Sill" >/dev/null 2>&1; then
+    if /usr/sbin/lsof -t "$dest/Contents/MacOS/SillVoice" >/dev/null 2>&1; then
         echo "Quit the running copy of Sill Voice and run this command again." >&2
         exit 1
     fi

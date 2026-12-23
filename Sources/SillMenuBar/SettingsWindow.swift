@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import AppKit
 import SwiftUI
 import SillHostCore
@@ -57,6 +58,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.model = model
         tabs = SettingsTabController(model: model)
         let window = NSWindow(contentViewController: tabs)
+        window.title = "Sill Voice Settings"
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
         window.collectionBehavior.insert(.moveToActiveSpace)
@@ -253,7 +255,7 @@ final class SettingsTabController: NSTabViewController {
         for tab in SettingsTab.allCases {
             let host = NSHostingController(rootView: SettingsPane(tab: tab, model: model))
             host.sizingOptions = [.preferredContentSize]
-            host.title = tab.title
+            host.title = "Sill Voice — \(tab.title)"
             let item = NSTabViewItem(viewController: host)
             item.label = tab.title
             item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)

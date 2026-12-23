@@ -91,7 +91,7 @@ jobs:
       - name: Check Sill.app and zip it
         id: zip
         run: |
-          app=.build/Sill.app
+          app=".build/Sill Voice.app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
           codesign --verify --strict "$app"
@@ -105,7 +105,7 @@ jobs:
           ditto -c -k --keepParent "$app" "$zip"
           echo "zip=$zip" >> "$GITHUB_OUTPUT"
           {
-            echo "Sill $version ($build) for $(lipo -archs "$app/Contents/MacOS/Sill"): the checks passed and Sill.app built."
+            echo "Sill $version ($build) for $(lipo -archs "$app/Contents/MacOS/SillVoice"): the checks passed and Sill.app built."
             echo
             echo "The artifact $(basename "$zip") is signed ad hoc, not with Developer ID, and not notarized: for trying out, not for anyone else to download. SHA-256 $(shasum -a 256 "$zip" | awk '{ print $1 }')."
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -115,7 +115,7 @@ jobs:
       - name: Make the disk image (Scripts/make-dmg.sh, signed ad hoc)
         id: dmg
         run: |
-          app=.build/Sill.app
+          app=".build/Sill Voice.app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           dmg=".build/Sill-$version-adhoc.dmg"
           Scripts/make-dmg.sh --sign - "$app" "$dmg"

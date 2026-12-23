@@ -1,6 +1,6 @@
 #!/bin/bash
 # Modified for the independent Sill Voice fork. See NOTICE.
-# Makes the Sill.app people download: built and signed with Developer ID, notarized by Apple, the
+# Makes the Sill Voice.app people download: built and signed with Developer ID, notarized by Apple, the
 # ticket stapled, in a disk image and in a zip, each checked the way Gatekeeper will check it on
 # someone else's Mac.
 #
@@ -35,8 +35,8 @@
 # docs/release-checklist.md says how to get both, and what to do with the zip.
 #
 # --publish makes the release in SILL_RELEASE_REPO, by default dibstern/sill: the one repository
-# whose releases every Sill.app's update check reads (Sources/SillMenuBar/UpdatePolicy.swift,
-# `feed`). A release anywhere else can be downloaded, but no Sill.app offers it, and the script
+# whose releases every Sill Voice.app's update check reads (Sources/SillMenuBar/UpdatePolicy.swift,
+# `feed`). A release anywhere else can be downloaded, but no Sill Voice.app offers it, and the script
 # warns before it builds and again as it publishes.
 #
 # A nightly (--nightly; docs/release-checklist.md, "Nightlies") skips only what makes a release a
@@ -44,7 +44,7 @@
 # SILL_RELEASE_NIGHTLY=1) and the GitHub Release v<version>. Its files carry the night's date (UTC,
 # or SILL_NIGHTLY_DATE=YYYYMMDD) and the commit, and --publish updates the pre-release with the tag
 # "nightly" in SILL_RELEASE_REPO: never "latest", never a plain release (it refuses a release of that
-# tag that isn't a pre-release), so no Sill.app's update check is ever pointed at it (UpdatePolicy reads
+# tag that isn't a pre-release), so no Sill Voice.app's update check is ever pointed at it (UpdatePolicy reads
 # /releases/latest, which never lists a pre-release, and refuses one anyway). The tag is moved to the
 # commit built; the newest SILL_NIGHTLY_KEEP builds' files stay (7), older ones are deleted; the notes
 # are SILL_NIGHTLY_NOTES (a Markdown file), or Scripts/nightly-notes.sh's, and end with the commit's
@@ -54,7 +54,7 @@
 # - make-app.sh --release signs with the hardened runtime and a secure timestamp and without
 #   get-task-allow, which notarization requires, and refuses any signature but Developer ID, and
 #   any HEAD but the commit tagged v<version> (Packaging/Info.plist's CFBundleShortVersionString),
-#   the tag every Sill.app's update check compares with the version it runs. A dry run only
+#   the tag every Sill Voice.app's update check compares with the version it runs. A dry run only
 #   warns about the tag: it rehearses on any commit, and its zip is never notarized.
 # - ditto -c -k --keepParent is the zip Apple's notarization docs use; it keeps the bundle intact.
 # - Notarization is Apple's automated malware scan, not App Review. Apple also publishes the
@@ -68,7 +68,7 @@
 #   same Developer ID and sent to Apple on its own, since Gatekeeper judges the image before it
 #   opens it; its ticket is stapled to it. It must pass hdiutil verify, stapler validate, spctl's
 #   open context as "Notarized Developer ID" (how Gatekeeper judges a downloaded image), and the
-#   Sill.app inside it the app's checks. The image is made from the stapled app, so a copy dragged
+#   Sill Voice.app inside it the app's checks. The image is made from the stapled app, so a copy dragged
 #   out of it carries its own ticket and opens on a Mac that is offline.
 # - The zip stays in every release for now: the site's download page links it until a release
 #   carries the disk image (then the page moves, docs/release-checklist.md, part 2), and links that
@@ -87,7 +87,7 @@ usage: Scripts/release.sh [--dry-run | --publish | --check-tag]
        Scripts/release.sh --nightly [--dry-run | --publish]
 
   SILL_SIGN_IDENTITY='Developer ID Application: … (TEAMID)' SILL_NOTARY_PROFILE=sill-notary Scripts/release.sh
-      builds Sill.app with make-app.sh --release, zips it, has Apple notarize it, staples the
+      builds Sill Voice.app with make-app.sh --release, zips it, has Apple notarize it, staples the
       ticket, zips it again, checks the zip's copy with stapler and spctl; then puts the stapled
       app in a disk image (make-dmg.sh), signs it, has Apple notarize it, staples it, checks it
       with hdiutil, stapler and spctl, and prints both files' paths and SHA-256 (--publish puts
@@ -101,8 +101,8 @@ usage: Scripts/release.sh [--dry-run | --publish | --check-tag]
       site links.
       Before building, it checks that gh reaches that repository and the release isn't there yet,
       and refuses unless origin has the tag v<version> and it names HEAD (git push origin
-      v<version>). Every Sill.app's update check reads only dibstern/sill's releases: one
-      published anywhere else can be downloaded, but no Sill.app offers it.
+      v<version>). Every Sill Voice.app's update check reads only dibstern/sill's releases: one
+      published anywhere else can be downloaded, but no Sill Voice.app offers it.
   --check-tag
       only checks that $SILL_RELEASE_TAG is v<version> of Packaging/Info.plist (and, when the tag
       is here, that it names the commit checked out), then exits.
@@ -218,7 +218,7 @@ preflight_problems() {
     if [ "$dry_run" = 0 ] && [ "$nightly" = 0 ] && ! head_is_release_tag; then
         version="$(plist_value CFBundleShortVersionString Packaging/Info.plist)" || version="<version>"
         tags="$(git tag --points-at HEAD 2>/dev/null | tr '\n' ' ' | sed 's/ $//' || true)"
-        echo "HEAD is not tagged v$version (it is tagged '${tags:-nothing}'). A release is built only from the commit tagged v + Packaging/Info.plist's CFBundleShortVersionString, which every Sill.app's update check compares with the version it runs: commit the version, then git tag v$version and git push origin v$version."
+        echo "HEAD is not tagged v$version (it is tagged '${tags:-nothing}'). A release is built only from the commit tagged v + Packaging/Info.plist's CFBundleShortVersionString, which every Sill Voice.app's update check compares with the version it runs: commit the version, then git tag v$version and git push origin v$version."
     fi
     if [ "$dry_run" = 0 ] && [ "$publish" = 1 ] && [ "$nightly" = 0 ] && ! in_release_workflow \
         && version="$(plist_value CFBundleShortVersionString Packaging/Info.plist)"; then
@@ -288,7 +288,7 @@ remote_tag_problem() {
     fi
 }
 
-# The one repository whose releases every Sill.app's update check reads
+# The one repository whose releases every Sill Voice.app's update check reads
 # (Sources/SillMenuBar/UpdatePolicy.swift, `feed`).
 feed_repo=dibstern/sill
 
@@ -301,11 +301,11 @@ is_feed_repo() {
     [ "$r" = "$want" ] || [ "$r" = "github.com/$want" ]
 }
 
-# A release anywhere but `feed_repo` can be downloaded, but no Sill.app offers it. Said before a
+# A release anywhere but `feed_repo` can be downloaded, but no Sill Voice.app offers it. Said before a
 # --publish run builds, and again as it publishes.
 feed_warning() {
     if ! is_feed_repo "$1"; then
-        echo "warning: the release goes to $1, not $feed_repo. It can be downloaded there, but no Sill.app will offer it: every Sill.app's update check reads only $feed_repo's releases (docs/release-checklist.md, part 2, Publish)." >&2
+        echo "warning: the release goes to $1, not $feed_repo. It can be downloaded there, but no Sill Voice.app will offer it: every Sill Voice.app's update check reads only $feed_repo's releases (docs/release-checklist.md, part 2, Publish)." >&2
     fi
 }
 
@@ -316,7 +316,7 @@ feed_warning() {
 check_signature() {
     local app="$1" details entitlements arch archs
     codesign --verify --strict --deep "$app" || fail "codesign can't verify $app"
-    archs="$(lipo -archs "$app/Contents/MacOS/Sill")" || fail "lipo can't read $app/Contents/MacOS/Sill"
+    archs="$(lipo -archs "$app/Contents/MacOS/SillVoice")" || fail "lipo can't read $app/Contents/MacOS/SillVoice"
     for arch in $archs; do
         details="$(codesign -dvvv --architecture "$arch" "$app" 2>&1)"
         grep -q '^Authority=Developer ID Application: ' <<<"$details" || fail "$app ($arch) is not signed with Developer ID"
@@ -402,7 +402,7 @@ notarize() {
 
 # Gatekeeper's verdict on the disk image, as a browser leaves it in Downloads: its checksum, a valid
 # stapled ticket, "Notarized Developer ID" in spctl's open context (how Gatekeeper judges an image
-# before it mounts it), and the Sill.app inside it judged as check_gatekeeper judges the app.
+# before it mounts it), and the Sill Voice.app inside it judged as check_gatekeeper judges the app.
 check_disk_image() {
     local dmg="$1" verdict output line mounted
     hdiutil verify "$dmg" >/dev/null 2>&1 || fail "hdiutil verify: $dmg's checksum is wrong"
@@ -425,8 +425,8 @@ check_disk_image() {
     dmg_device="$(printf '%s\n' "$output" | awk -F'\t' '$1 ~ /^\/dev\/disk/ { sub(/[ \t]+$/, "", $1); print $1; exit }')"
     line="$(printf '%s\n' "$output" | awk -F'\t' '$2 ~ /Apple_HFS/ { print; exit }')"
     mounted="$(printf '%s' "$line" | awk -F'\t' '{ print $NF }')"
-    [ -n "$dmg_device" ] && [ -n "$line" ] && [ -d "$mounted/Sill.app" ] || { printf '%s\n' "$output" >&2; fail "$dmg mounted no Sill.app"; }
-    check_gatekeeper "$mounted/Sill.app"
+    [ -n "$dmg_device" ] && [ -n "$line" ] && [ -d "$mounted/Sill Voice.app" ] || { printf '%s\n' "$output" >&2; fail "$dmg mounted no Sill Voice.app"; }
+    check_gatekeeper "$mounted/Sill Voice.app"
     hdiutil detach "$dmg_device" -quiet || hdiutil detach "$dmg_device" -force -quiet
     dmg_device=""
     rmdir "$dmg_mounts" 2>/dev/null || true
@@ -494,10 +494,10 @@ main() {
     fi
 
     if [ "$nightly" = 1 ]; then
-        say "Building and signing Sill.app, a nightly (Scripts/make-app.sh --release)"
+        say "Building and signing Sill Voice.app, a nightly (Scripts/make-app.sh --release)"
         SILL_RELEASE_NIGHTLY=1 Scripts/make-app.sh --release
     else
-        say "Building and signing Sill.app (Scripts/make-app.sh --release)"
+        say "Building and signing Sill Voice.app (Scripts/make-app.sh --release)"
         if [ "$dry_run" = 1 ]; then
             SILL_RELEASE_DRY_RUN=1 Scripts/make-app.sh --release
         else
@@ -505,7 +505,7 @@ main() {
         fi
     fi
 
-    local app=.build/Sill.app version build zip dmg stem
+    local app=".build/Sill Voice.app" version build zip dmg stem
     # Read as make-app.sh's last line reads it: the version from Packaging/Info.plist, and the
     # build number (the commit count) it stamped into the bundle.
     version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
@@ -519,7 +519,7 @@ main() {
     # them, such as a CI runner, would still build); a release must not ship the generic icon.
     [ -f "$app/Contents/Resources/Assets.car" ] && [ -f "$app/Contents/Resources/AppIcon.icns" ] \
         || fail "$app has no icon (Assets.car and AppIcon.icns): make-app.sh's warning above says why"
-    say "Sill $version ($build) for $(lipo -archs "$app/Contents/MacOS/Sill"). The site says Apple silicon: change that if this ever lists x86_64."
+    say "Sill $version ($build) for $(lipo -archs "$app/Contents/MacOS/SillVoice"). The site says Apple silicon: change that if this ever lists x86_64."
     # The disk image is made only after the app's notarization; its tool and background now, so a
     # problem with either stops the run before anything goes to Apple.
     Scripts/make-dmg.sh --prepare
@@ -545,7 +545,7 @@ A real run goes on with:
   Scripts/make-dmg.sh --sign "\$SILL_SIGN_IDENTITY" $app $dmg   (again, now with the stapled app inside)
   xcrun notarytool submit $dmg (the same way; its log .build/$stem-dmg-notary-log.json), then xcrun stapler staple $dmg
   hdiutil verify, xcrun stapler validate and spctl -a -vv -t open --context context:primary-signature on $dmg,
-    then xcrun stapler validate and spctl -a -vv -t exec on the Sill.app inside it
+    then xcrun stapler validate and spctl -a -vv -t exec on the Sill Voice.app inside it
   shasum -a 256 $dmg $zip
 DRY
         exit 0
@@ -565,14 +565,14 @@ DRY
     unpacked="$(mktemp -d "${TMPDIR:-/tmp}/sill-release.XXXXXX")"
     ditto -x -k "$zip" "$unpacked"
     check_gatekeeper "$app"
-    check_gatekeeper "$unpacked/Sill.app"
+    check_gatekeeper "$unpacked/Sill Voice.app"
 
     say "Making the disk image $dmg with the stapled app (Scripts/make-dmg.sh)"
     Scripts/make-dmg.sh --sign "$SILL_SIGN_IDENTITY" "$app" "$dmg"
     notarize "$dmg" ".build/$stem-dmg-notary.plist" ".build/$stem-dmg-notary-log.json"
     say "Stapling the ticket to $dmg"
     xcrun stapler staple "$dmg"
-    say "Checking $dmg, and the Sill.app inside it"
+    say "Checking $dmg, and the Sill Voice.app inside it"
     check_disk_image "$dmg"
 
     local sha dmg_sha

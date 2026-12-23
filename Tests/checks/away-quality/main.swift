@@ -27,6 +27,9 @@ let standard = HostConfig.standard
 
 // MARK: HostConfig
 
+eq(standard.remotePort, 7465, "Sill Voice can listen alongside Sill on its default 7455")
+eq(HostConfig.app.remotePort, 7465, "the menu bar app listens on the Sill Voice port")
+
 eq(standard.awayBitrate, 4_000_000, "standard: away at Low")
 eq(standard.awayCaptureScale, 1, "standard: away at Standard")
 eq(standard.bitrate, 15_000_000, "standard: home at Balanced, as before")
@@ -93,7 +96,7 @@ do {
     eq(off.changes(to: standard), "share clipboard off → on", "changes: and back")
     check(!off.validated().shareClipboard && standard.validated().shareClipboard, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: false, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: false, lockSleepsDisplay: true, lockOnlyAfterAway: false,
                           darkenScreen: .off, darkenKeysLock: true, headlessDisplay: true,
@@ -124,7 +127,7 @@ do {
     eq(standard.changes(to: both), "share clipboard on → off, clipboard images on → off", "changes: both, Share clipboard first")
     check(!off.validated().shareClipboardImages && standard.validated().shareClipboardImages, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: false, offConsoleView: false,
                           lockAfterSession: false, lockSleepsDisplay: true, lockOnlyAfterAway: false,
                           darkenScreen: .off, darkenKeysLock: true, headlessDisplay: true,
@@ -149,7 +152,7 @@ do {
     eq(on.changes(to: standard), "off-console view on → off", "changes: and back")
     check(on.validated().offConsoleView && !standard.validated().offConsoleView, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: true,
                           lockAfterSession: false, lockSleepsDisplay: true, lockOnlyAfterAway: false,
                           darkenScreen: .off, darkenKeysLock: true, headlessDisplay: true,
@@ -175,7 +178,7 @@ do {
     eq(on.changes(to: standard), "lock when the last device leaves on → off", "changes: and back")
     check(on.validated().lockAfterSession && !standard.validated().lockAfterSession, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: true, lockSleepsDisplay: true, lockOnlyAfterAway: false, darkenScreen: .off, darkenKeysLock: true,
                           headlessDisplay: true, virtualDesktop: false, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -217,7 +220,7 @@ do {
     check(!lit.validated().lockSleepsDisplay && away.validated().lockOnlyAfterAway && standard.validated().lockSleepsDisplay
           && !standard.validated().lockOnlyAfterAway, "validated keeps both either way, with the lock's switch off")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: true, lockSleepsDisplay: false, lockOnlyAfterAway: true, darkenScreen: .off, darkenKeysLock: true,
                           headlessDisplay: true, virtualDesktop: false, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -260,7 +263,7 @@ do {
     check(any.validated().darkenScreen == .any && !pass.validated().darkenKeysLock && standard.validated().darkenKeysLock,
           "validated keeps both either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false, lockAfterSession: false,
                           lockSleepsDisplay: true, lockOnlyAfterAway: false, darkenScreen: .any, darkenKeysLock: false,
                           headlessDisplay: true, virtualDesktop: false, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -301,7 +304,7 @@ do {
     check(long.validated().darkenWait == .long && !shown.validated().darkenHidesPointer && standard.validated().darkenHidesPointer,
           "validated keeps both either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false, lockAfterSession: false,
                           lockSleepsDisplay: true, lockOnlyAfterAway: false, darkenScreen: .away, darkenKeysLock: true,
                           headlessDisplay: true, virtualDesktop: false, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -384,7 +387,7 @@ do {
     eq(long.changes(to: standard), "virtual desktop kept after no device shows it 30 → 5 s", "changes: and back")
     check(long.validated().virtualDesktopWait == .long && standard.validated().virtualDesktopWait == .short, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false, lockAfterSession: false,
                           lockSleepsDisplay: true, lockOnlyAfterAway: false, darkenScreen: .off, darkenKeysLock: true,
                           headlessDisplay: true, virtualDesktop: true, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -430,7 +433,7 @@ do {
     eq(short.changes(to: standard), "lock after the last device leaves 5 → 30 s", "changes: and back")
     check(short.validated().lockWait == .short && standard.validated().lockWait == .long, "validated keeps it either way")
     let without = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                             virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                             virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                              requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                              lockAfterSession: true, lockSleepsDisplay: true, lockOnlyAfterAway: false, darkenScreen: .off, darkenKeysLock: true,
                              headlessDisplay: true, virtualDesktop: false, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -438,7 +441,7 @@ do {
                              darkenCoversDrops: true, darkenVoiceOverLocks: true, lockNotAfterUnlockHere: true, virtualDesktopWait: .short)
     check(without.lockWait == .long, "a HostConfig made without it waits 30 s")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: true, lockSleepsDisplay: true, lockOnlyAfterAway: false, darkenScreen: .off, darkenKeysLock: true,
                           headlessDisplay: true, virtualDesktop: false, virtualDesktopSize: "device", virtualDesktopHz: 0,
@@ -475,7 +478,7 @@ do {
     eq(off.changes(to: standard), "headless display off → on", "changes: and back")
     check(!off.validated().headlessDisplay && standard.validated().headlessDisplay, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: false, lockSleepsDisplay: true, lockOnlyAfterAway: false,
                           darkenScreen: .off, darkenKeysLock: true, headlessDisplay: false,
@@ -502,7 +505,7 @@ do {
     eq(on.changes(to: standard), "virtual desktop on → off", "changes: and back")
     check(on.validated().virtualDesktop && !standard.validated().virtualDesktop, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: false, lockSleepsDisplay: true, lockOnlyAfterAway: false,
                           darkenScreen: .off, darkenKeysLock: true, headlessDisplay: true,
@@ -596,7 +599,7 @@ do {
     eq(standard.changes(to: both), "virtual desktop off → on, apps on the virtual desktop on → off", "changes: after the Virtual Desktop's own, as in its section")
     check(!off.validated().virtualDesktopApps && standard.validated().virtualDesktopApps, "validated keeps it either way")
     let made = HostConfig(maxFPS: 60, captureScale: 1, bitrate: 8_000_000, awayBitrate: 4_000_000, awayCaptureScale: 1, prioritizeSpeed: false,
-                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7455, internetAccess: false,
+                          virtualDisplay: false, directWireless: false, remoteAccess: false, remotePort: 7465, internetAccess: false,
                           requirePairing: true, shareClipboard: true, sendAudio: false, shareClipboardImages: true, offConsoleView: false,
                           lockAfterSession: false, lockSleepsDisplay: true, lockOnlyAfterAway: false,
                           darkenScreen: .off, darkenKeysLock: true, headlessDisplay: true,
@@ -649,16 +652,16 @@ do {
 }
 
 // Share files with devices and where they are kept (docs/files-plan.md §9), the Mac's alone: on in `standard` and
-// `app` (Downloads › Sill), named in the log's line, kept by `validated`, and never moved by a device's change.
+// `app` (Downloads › Sill Voice), named in the log's line, kept by `validated`, and never moved by a device's change.
 do {
     check(standard.shareFiles && HostConfig.app.shareFiles && standard.filesFolder == nil && HostConfig.app.filesFolder == nil,
-          "standard and app: files shared, into Downloads › Sill")
+          "standard and app: files shared, into Downloads › Sill Voice")
     var off = standard
     off.shareFiles = false
     eq(standard.changes(to: off), "share files on → off", "changes: the files' switch")
     var moved = standard
     moved.filesFolder = "/Volumes/Stick/In"
-    eq(standard.changes(to: moved), "files folder Downloads/Sill → another", "changes: the folder, never its path in the log")
+    eq(standard.changes(to: moved), "files folder Downloads/Sill Voice → another", "changes: the folder, never its path in the log")
     check(!off.validated().shareFiles && moved.validated().filesFolder == "/Volumes/Stick/In", "validated keeps both")
     let all = HostSettingsChange(token: 1, maxFPS: 60, bitrate: 25_000_000, captureScale: 1, prioritizeSpeed: true, virtualDisplay: true,
                                  directWireless: true)

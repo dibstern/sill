@@ -1628,7 +1628,7 @@ package final class StreamCoordinator {
             }
             let d: VirtualDisplay
             do {
-                // Made where every display of Sill's is (SillDisplays): the Desktop's identity ("Sill Desktop", 0x5111,
+                // Made where every display of Sill's is (SillDisplays): the Desktop's identity ("Sill Voice Desktop", 0x5116,
                 // 0x0002, serial 2: DesktopDisplays.role's `.sillDesktop`).
                 d = try displays.make(.desktop, widthPt: asked.widthPt, heightPt: asked.heightPt, scale: asked.scale,
                                       refreshHz: Double(hz))

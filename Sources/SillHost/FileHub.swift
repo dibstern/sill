@@ -37,7 +37,7 @@ final class FileHub: @unchecked Sendable {
         var gives = false
         /// Where kept files go.
         var folder = FileStore.defaultDestination
-        /// That place in a device's words ("Downloads › Sill").
+        /// That place in a device's words ("Downloads › Sill Voice").
         var place = FilesCopy.defaultPlace
         /// Each connected session: its name for the log and Where from, whether its key is on the trust list now
         /// (StreamCoordinator.sessionPaired), whether its hello takes files, and what its window reads.
@@ -410,9 +410,9 @@ final class FileHub: @unchecked Sendable {
         }
     }
 
-    /// The destination as the log names it: "Downloads/Sill" for the default, else the folder's own name.
+    /// The destination as the log names it: "Downloads/Sill Voice" for the default, else the folder's own name.
     private func logFolder(_ s: FileStore) -> String {
-        s.destination == FileStore.defaultDestination.standardizedFileURL ? "Downloads/Sill" : s.destination.lastPathComponent
+        s.destination == FileStore.defaultDestination.standardizedFileURL ? "Downloads/Sill Voice" : s.destination.lastPathComponent
     }
 
     private func fail(_ i: Incoming, id: ObjectIdentifier, _ error: Error, now: Double) {

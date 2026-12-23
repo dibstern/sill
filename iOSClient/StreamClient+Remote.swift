@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Network
 import CryptoKit
@@ -6,7 +7,7 @@ import StreamProtocol
 
 // Remote access on the device (docs/remote-access-plan.md §7): pairing, saved Macs, remote dials,
 // the session gate (a remote session is connected at its first window list), kinds 18, 20 and 22,
-// the reconnect order after a loss, and sill://pair links. Main thread unless a function says
+// the reconnect order after a loss, and sillvoice://pair links. Main thread unless a function says
 // otherwise; the stored state lives in StreamClient.swift.
 
 /// Pairing as the Add a Mac card and the overlay show it.
@@ -80,10 +81,10 @@ enum PairingProblem: Equatable {
         case .expired: return "This code expired. Choose Pair iPhone or iPad… on your Mac for a new one."
         case .proofFailed(let host):
             return "Pairing didn’t finish: the Mac at \(host) couldn’t show it knows the code. Pair from the same network as your Mac, or scan the code instead."
-        case .nothingAnswered(let host): return "Nothing answered at \(host). Check the address, and that Sill is open on your Mac."
-        case .notSill(let host): return "Something answered at \(host), but it isn’t Sill, or its Sill is too old to pair."
-        case .localNetwork(let host): return "To reach \(host), allow Local Network for Sill in Settings."
-        case .notALink: return "That’s not a Sill code."
+        case .nothingAnswered(let host): return "Nothing answered at \(host). Check the address, and that Sill Voice is open on your Mac."
+        case .notSill(let host): return "Check that \(host) is your Mac and that Sill Voice is open and up to date."
+        case .localNetwork(let host): return "To reach \(host), allow Local Network for Sill Voice in Settings."
+        case .notALink: return "That’s not a Sill Voice code."
         case .noKey(let reason): return "This \(StreamClient.deviceWord) couldn’t make its key (\(reason))."
         case .homeStopped(let mac): return DiscoveryPolicy.HomeCopy.stopped(mac: mac)
         case .homeExpired(let mac): return DiscoveryPolicy.HomeCopy.expired(mac: mac)
@@ -147,7 +148,7 @@ extension StreamClient {
         setGroup(nil, for: macID)
         removePreview(for: macID)
         persistSavedMacs()
-        status = "Forgot \(name). It still lists this \(Self.deviceWord) until you remove it in Sill’s Settings on the Mac."
+        status = "Forgot \(name). It still lists this \(Self.deviceWord) until you remove it in Sill Voice’s Settings on the Mac."
     }
 
     // MARK: Connection groups and preview pictures (ConnectionList)
@@ -912,7 +913,7 @@ extension StreamClient {
         return ParsedAddress(host: pick.host, port: pick.port, kind: pick.isIPv6 ? .ipv6 : (pick.isName ? .name : .ipv4)).text
     }
 
-    /// A sill://pair link from outside the app: shown for confirmation, never acted on by itself (a
+    /// A sillvoice://pair link from outside the app: shown for confirmation, never acted on by itself (a
     /// poster or a message could otherwise add a look-alike "Mac" that collects keystrokes).
     func handleOpenURL(_ url: URL) {
         // A file another app opened in Sill (its share sheet's Sill, Open In): to the Mac, once the person
@@ -1211,7 +1212,7 @@ extension StreamClient {
 /// The remote port devices assume when a typed address has none (the host's HostConfig is not
 /// visible here).
 enum HostConfigDefaults {
-    static let remotePort = 7455
+    static let remotePort = RemoteDialPolicy.defaultPort
 }
 
 extension RemoteDialPolicy {

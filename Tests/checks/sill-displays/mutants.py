@@ -19,7 +19,7 @@ MUTANTS = [
      "case .desktop: return DesktopDisplays.stageProduct"),
     (ROLE, "R3 the Desktop's serial the stage's", "case .desktop: return 2", "case .desktop: return 1"),
     (ROLE, "R4 the stage's serial changed (a new display to macOS)", "case .stage: return 1", "case .stage: return 3"),
-    (ROLE, "R5 the Desktop's display named as the stage's", 'case .desktop: return "Sill Desktop"', 'case .desktop: return "Sill"'),
+    (ROLE, "R5 the Desktop's display named as the stage's", 'case .desktop: return "Sill Voice Desktop"', 'case .desktop: return "Sill Voice"'),
     (ROLE, "R6 the Desktop's marker word one the next launch does not read", "    case desktop\n", '    case desktop = "headless"\n'),
     (ROLE, "R7 another vendor", "var vendor: UInt32 { DesktopDisplays.sillVendor }", "var vendor: UInt32 { 0x5112 }"),
     # SillDisplays

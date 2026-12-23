@@ -305,9 +305,9 @@ def case_away(out):
         h = Host(out, label, env, ["--remote", "--darken=away"])
         h.at(1.5)
         _, _, door = h.first("Remote access: listening on port")
-        _, _, offer = h.first("sill://pair")
+        _, _, offer = h.first("sillvoice://pair")
         port = re.search(r"port (\d+)", door or "")
-        link = re.search(r"(sill://pair\S+)", offer or "")
+        link = re.search(r"(sillvoice://pair\S+)", offer or "")
         if not port or not link:
             h.stop(); verdict(False, f"{label}: no remote door or pairing link ({door!r}, {offer!r})"); continue
         ident = os.path.join(out, label + ".id")

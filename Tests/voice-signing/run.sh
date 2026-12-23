@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+bash -n ../../Scripts/Sign-Voice.command
+python3 -I -B test_signing.py

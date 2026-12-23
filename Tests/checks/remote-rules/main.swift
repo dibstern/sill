@@ -86,6 +86,9 @@ check("shared subnet", R.IPv4.sameNetwork([192, 168, 1, 20], [192, 168, 1, 77], 
 
 // MARK: Failures
 let vpnC = R.Candidate(host: "100.101.102.103", port: 7455, kind: "vpn", via: "Tailscale")
+check("omit only Sill Voice’s default port in the address",
+      R.Candidate(host: vpnC.host, port: 7465, kind: vpnC.kind, via: vpnC.via).display == vpnC.host
+      && vpnC.display == "100.101.102.103:7455")
 let tsName = R.Candidate(host: "mac.tail1.ts.net", port: 7455, kind: "vpn", via: "Tailscale")
 let lanC = R.Candidate(host: "192.168.1.20", port: 7455, kind: "lan", via: "Wi-Fi")
 let netC = R.Candidate(host: "203.0.113.9", port: 7455, kind: "internet", via: "Router")

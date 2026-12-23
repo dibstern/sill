@@ -155,9 +155,9 @@ enum MenuBuilder {
             menu.append(MenuEntry(kind: .item, title: "Remote Access…", subtitle: note, action: .showSettingsTab(.remoteAccess)))
         }
         var loginNote: String?
-        if !login.available { loginNote = "Available when Sill runs from its app bundle" }
+        if !login.available { loginNote = "Available when Sill Voice runs from its app bundle" }
         else if let error = login.error { loginNote = error }
-        else if login.needsApproval { loginNote = "Approve Sill in System Settings › Login Items" }
+        else if login.needsApproval { loginNote = "Approve Sill Voice in System Settings › Login Items" }
         menu.append(MenuEntry(kind: .item, title: "Launch at Login", subtitle: loginNote, checked: login.on,
                               enabled: login.available, action: .toggleLaunchAtLogin))
         menu.append(MenuEntry(kind: .item, title: "Permissions", children: [
@@ -178,7 +178,7 @@ enum MenuBuilder {
         menu.append(MenuEntry(kind: .item, title: "Show Log…", action: .showLog))
         menu.append(MenuEntry(kind: .item, title: "Settings…", key: ",", action: .showSettings))
         menu.append(.separator)
-        menu.append(MenuEntry(kind: .item, title: "Quit Sill", key: "q", action: .quit))
+        menu.append(MenuEntry(kind: .item, title: "Quit Sill Voice", key: "q", action: .quit))
         return menu
     }
 
@@ -281,7 +281,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         card = NSHostingView(rootView: LiveStatusCard(model: model))
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
-        item.autosaveName = "SillStatusItem"
+        item.autosaveName = "SillVoiceStatusItem"
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
@@ -293,14 +293,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard let button = item.button else { return }
         let voice = model.coordinator?.skydive?.state ?? .idle
         if voice != .idle {
-            glyph = nil
             let warning = voice == .checkMicrophone
-            let label = warning ? "Check Skydive and reset the Mac’s default input" : "Skydive microphone active"
-            let symbol = warning ? "exclamationmark.triangle.fill" : "mic.fill"
-            let config = NSImage.SymbolConfiguration(paletteColors: [warning ? .systemOrange : .systemRed])
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(config)
-            image?.isTemplate = false
-            button.image = image
+            let label = warning ? "Sill Voice, check Skydive and reset the Mac’s default input"
+                                : "Sill Voice, Skydive microphone active"
+            if warning {
+                glyph = nil
+                button.image = Self.attentionImage
+            } else if glyph != .microphone {
+                glyph = .microphone
+                button.image = StatusGlyph.image(.microphone)
+            }
             button.toolTip = label
             button.setAccessibilityLabel(label)
         } else {
@@ -385,7 +387,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             alert.messageText = on ? "Restrict sessions to Tailscale?" : "Restore other connection methods?"
             alert.informativeText = on
                 ? "Only previously paired devices can connect through the Tailscale app. Local network, USB, Direct Wireless and new pairing will be blocked until you turn this off on the Mac."
-                : "Sill will accept connections according to your Devices and Remote Access settings again."
+                : "Sill Voice will accept connections according to your Devices and Remote Access settings again."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: on ? "Tailscale Only" : "Restore")
             if alert.runModal() == .alertSecondButtonReturn { model.setTailscaleOnly(on) }

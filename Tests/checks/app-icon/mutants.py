@@ -1,3 +1,4 @@
+# Modified for the independent Sill Voice fork. See NOTICE.
 """Mutants of the app icon choice: one-line changes of AppIconChoice.swift (iOSClient), each compiled with the
 check (main.swift), and changes of the wiring the check reads (the project's icon settings, the documents, the
 previews, Sill for Mac's icon) made in a copy of those files, which the unchanged check is pointed at. Every one
@@ -59,9 +60,9 @@ SOURCE = [
     ("W9 the footnote without the device's word", "this \\(device)’s Home Screen", "this device’s Home Screen"),
     ("W10 the footnote without the way back",
      " You can switch back to \\(AppIconChoice.standard.title) here whenever you’re connected to a Mac.", ""),
-    ("W11 the hints the wrong way round", 'selected ? "Sill’s icon now." : "Changes Sill’s icon on the Home Screen to this one."',
-     'selected ? "Changes Sill’s icon on the Home Screen to this one." : "Sill’s icon now."'),
-    ("W12 the refusal silent", 'static let failed = "Sill’s icon didn’t change. Try again in a moment."', 'static let failed = ""'),
+    ("W11 the hints the wrong way round", 'selected ? "Sill Voice’s icon now." : "Changes Sill Voice’s icon on the Home Screen to this one."',
+     'selected ? "Changes Sill Voice’s icon on the Home Screen to this one." : "Sill Voice’s icon now."'),
+    ("W12 the refusal silent", 'static let failed = "Sill Voice’s icon didn’t change. Try again in a moment."', 'static let failed = ""'),
     ("W13 a straight apostrophe in the footnote", "this \\(device)’s Home Screen", "this \\(device)'s Home Screen"),
     ("W14 the footnote promising the way back always (Settings is only a session's)",
      " You can switch back to \\(AppIconChoice.standard.title) here whenever you’re connected to a Mac.",

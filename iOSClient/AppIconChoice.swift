@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 
 /// The Home Screen icon of Sill for iPhone and iPad, the person's choice in Settings, beside the app's version
@@ -72,7 +73,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
         /// The category's word, over its icons.
         var title: String {
             switch self {
-            case .sill: return "Sill"
+            case .sill: return "Sill Voice"
             case .community: return "Community"
             case .devices: return "Devices"
             case .retro: return "Retro"
@@ -200,15 +201,15 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
         /// Under the categories: what the choice changes, and the way back, here while a Mac is connected
         /// (Settings is a session's), never "always".
         static func footnote(device: String) -> String {
-            "The icon Sill shows on this \(device)’s Home Screen. You can switch back to \(AppIconChoice.standard.title) here whenever you’re connected to a Mac."
+            "The icon Sill Voice shows on this \(device)’s Home Screen. You can switch back to \(AppIconChoice.standard.title) here whenever you’re connected to a Mac."
         }
 
         /// A tile's hint for VoiceOver: what choosing it does, or that it shows already.
         static func hint(selected: Bool) -> String {
-            selected ? "Sill’s icon now." : "Changes Sill’s icon on the Home Screen to this one."
+            selected ? "Sill Voice’s icon now." : "Changes Sill Voice’s icon on the Home Screen to this one."
         }
 
         /// Under the categories, orange, when iOS did not change the icon.
-        static let failed = "Sill’s icon didn’t change. Try again in a moment."
+        static let failed = "Sill Voice’s icon didn’t change. Try again in a moment."
     }
 }

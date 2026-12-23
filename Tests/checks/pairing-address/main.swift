@@ -12,7 +12,7 @@ func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
 typealias C = PairingWindowAddress.Choice
 typealias S = AddressList.Service
 typealias V6 = AddressList.IPv6Entry
-let D = 7455
+let D = 7465
 func choose(_ a: [MacAddress], lan: String?, port: Int = D) -> C {
     PairingWindowAddress.choose(from: a, lan: lan, port: port, defaultPort: D)
 }
@@ -275,7 +275,7 @@ let hosts = ["lab-macbook-pro.tail5678.ts.net", "mac-mini.tail1234.ts.net", "100
              "fd7a:115c:a1e1::1", "FD7A:115C:A1E0::9", "::ffff:100.88.123.45", "10.8.0.6"]
 let kinds = ["vpn", "vpn", "lan", "internet", "future"]
 let vias = ["Tailscale", "Home WireGuard", "VPN (utun9)", "Wi-Fi", "Router", "Address name", "NordVPN"]
-let ports = [7455, 7455, 7456, 17455, 65535]
+let ports = [7465, 7465, 7456, 17455, 65535]
 var runs = 0, parity = 0, lanParity = 0, underLAN = 0, bad: [String] = []
 for _ in 0..<5_000 {
     runs += 1

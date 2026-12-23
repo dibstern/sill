@@ -37,9 +37,9 @@ func eq2<T: Equatable>(_ a: T?, _ b: T, _ what: @autoclosure () -> String, line:
     check(a == b, "\(what()): got \(a.map { "\($0)" } ?? "nil"), expected \(b)", line: line)
 }
 
-let dest = scratch.appendingPathComponent("Downloads/Sill", isDirectory: true)
+let dest = scratch.appendingPathComponent("Downloads/Sill Voice", isDirectory: true)
 let store = FileStore(destination: dest, agentBundleID: "me.saffer.sill.check")
-check(FileStore.stagingName == ".Sill Incoming", "the staging folder: .Sill Incoming (hidden)")
+check(FileStore.stagingName == ".Sill Voice Incoming", "the staging folder: .Sill Voice Incoming (hidden)")
 check(FileStore.stagingFileName(transfer: 0xABC, file: 7) == "00000abc-00000007.part", "a staging file is named by Sill, never by the sender")
 do { try store.prepare() } catch { check(false, "prepare: \(error)") }
 var st = stat()
@@ -52,7 +52,7 @@ let content = Data((0..<300_000).map { UInt8($0 % 251) })
 var s = try! store.open(transfer: 1, file: 2)
 check(listing(store.staging) == ["00000001-00000002.part"], "one staging file while it is on its way")
 check(mode(s.url) == 0o600, "the staging file is 0600")
-check(listing(dest) == [".Sill Incoming"], "nothing under its name before it is whole")
+check(listing(dest) == [".Sill Voice Incoming"], "nothing under its name before it is whole")
 for start in stride(from: 0, to: content.count, by: 65_536) {
     try! store.write(content.subdata(in: start..<min(start + 65_536, content.count)), to: s)
 }
@@ -72,11 +72,11 @@ if let q = xattr(keptURL, "com.apple.quarantine").flatMap({ String(data: $0, enc
           "quarantined, and not yet approved, so Gatekeeper checks it before it opens: \(q)")
 } else { check(false, "no com.apple.quarantine") }
 var values = try? keptURL.resourceValues(forKeys: [.quarantinePropertiesKey])
-check((values?.quarantineProperties?["LSQuarantineAgentName"] as? String) == "Sill", "LaunchServices reads Sill as the agent")
+check((values?.quarantineProperties?["LSQuarantineAgentName"] as? String) == "Sill Voice", "LaunchServices reads Sill Voice as the agent")
 check((values?.quarantineProperties?["LSQuarantineType"] as? String) == "LSQuarantineTypeOtherDownload", "an ordinary download")
 if let w = xattr(keptURL, "com.apple.metadata:kMDItemWhereFroms"),
    let list = try? PropertyListSerialization.propertyList(from: w, format: nil) as? [String] {
-    check(list == ["iPad (iPad14,1), through Sill"], "Where from: the device's cleaned name, through Sill: \(list)")
+    check(list == ["iPad (iPad14,1), through Sill Voice"], "Where from: the device's cleaned name, through Sill Voice: \(list)")
 } else { check(false, "no Where from") }
 
 // The same name again: a number. A link where the name is: the next number, the link untouched.
@@ -168,8 +168,8 @@ check((store.freeSpace() ?? 0) > 0, "the free space reads")
 check(FileStore.failure(ENOSPC) == .noRoom && FileStore.failure(EDQUOT) == .noRoom, "a full volume or quota: noRoom")
 check(FileStore.failure(EACCES) != .noRoom && FileStore.failure(EACCES).reason == .cantSave, "anything else: cantSave")
 check(FileStore.Failure.damaged.reason == .damaged && FileStore.Failure.noRoom.reason == .noRoom, "each failure's reason")
-check(FileStore.defaultDestination.lastPathComponent == "Sill" && FileStore.defaultDestination.deletingLastPathComponent().lastPathComponent == "Downloads",
-      "Downloads › Sill by default")
+check(FileStore.defaultDestination.lastPathComponent == "Sill Voice" && FileStore.defaultDestination.deletingLastPathComponent().lastPathComponent == "Downloads",
+      "Downloads › Sill Voice by default")
 
 print("file-store: \(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

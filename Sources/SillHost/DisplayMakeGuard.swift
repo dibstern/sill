@@ -6,7 +6,7 @@ import Foundation
 /// Mac that stops there every session would end at its first Desktop; this keeps it to two runs (docs/virtual-desktop-
 /// plan.md §9, as revised 2026-11-18):
 /// - Just before making any display of Sill's (the stage's for a picked window, the Desktop's for a Mac with no
-///   working screen), Sill.app writes a marker (`Store.markerName` in ~/Library/Application Support/Sill: what it
+///   working screen), Sill.app writes a marker (`Store.markerName` in ~/Library/Application Support/Sill Voice: what it
 ///   makes and when, synced), and removes it once the display came up or failed (`waitUntilOnline` returned), and at
 ///   a clean quit.
 /// - At launch a marker means the last run ended while making a display, by a crash or a forced quit: one more stop in
@@ -80,7 +80,7 @@ enum DisplayMakeGuard {
 
     // MARK: The marker and the count
 
-    /// The marker and the count (Sill.app: ~/Library/Application Support/Sill and its defaults' `displayMakeStops`; a
+    /// The marker and the count (Sill.app: ~/Library/Application Support/Sill Voice and its defaults' `displayMakeStops`; a
     /// test host: the folder SILL_TEST_MAKE_GUARD names and a file in it). Made once at launch, which takes what the
     /// last run left (`launchLine`). Main actor only.
     final class Store {
@@ -112,7 +112,7 @@ enum DisplayMakeGuard {
         /// Sill.app's: the folder in Application Support, the count in its defaults.
         static func app(defaults: UserDefaults = .standard) -> Store? {
             guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
-            let folder = support.appendingPathComponent("Sill", isDirectory: true)
+            let folder = support.appendingPathComponent("Sill Voice", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             return Store(folder: folder, readStops: { defaults.integer(forKey: stopsKey) },
                          writeStops: { defaults.set($0, forKey: stopsKey) })

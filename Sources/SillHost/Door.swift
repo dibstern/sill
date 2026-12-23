@@ -4,7 +4,7 @@ import Network
 import StreamProtocol
 
 /// Admission at a TLS door (docs/home-pairing-plan.md §4.4), one class behind both listeners: the
-/// remote door (RemoteServer's listener, port 7455) and the home door once it speaks TLS
+/// remote door (RemoteServer's listener, port 7465) and the home door once it speaks TLS
 /// (StreamServer's Bonjour listener in Sill.app and SillHost --pairing). Who gets in is
 /// DoorPolicy's, so a rule changes in one place; this runs it. RemoteServer's admission, moved.
 ///

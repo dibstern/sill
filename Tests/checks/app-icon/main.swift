@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 // AppIconChoice (iOSClient/AppIconChoice.swift) on its own, and the build's wiring of the icons it names: the
 // Home Screen icon of Sill for iPhone and iPad, the person's choice in Settings beside the version (Noah,
 // 2026-11-18; docs/app-icons-plan.md).
@@ -71,7 +72,7 @@ check("no two icon names differ only in case (one folder each on a Mac's disk, w
 // MARK: - The categories
 
 check("five categories in order: Sill, Community, Devices, Retro, Playful", K.allCases == [.sill, .community, .devices, .retro, .playful])
-check("the categories' words", K.allCases.map(\.title) == ["Sill", "Community", "Devices", "Retro", "Playful"])
+check("the categories' words", K.allCases.map(\.title) == ["Sill Voice", "Community", "Devices", "Retro", "Playful"])
 check("a category's id is its raw value", K.allCases.allSatisfy { K(rawValue: $0.id) == $0 })
 let members: [K: [C]] = [
     .sill: [.original], .community: [.community, .community2, .windowsill], .devices: [.ipadDesktop, .laptopFold, .glassPhone],
@@ -110,7 +111,7 @@ check("VoiceOver: \"Original icon\", \"Lifted icon, by grub-basket\", \"Windowsi
 check("the group's title: App Icon", C.Copy.title == "App Icon")
 check("the footnote, on an iPad: what it changes and the way back",
       C.Copy.footnote(device: "iPad")
-        == "The icon Sill shows on this iPad’s Home Screen. You can switch back to Original here whenever you’re connected to a Mac.")
+        == "The icon Sill Voice shows on this iPad’s Home Screen. You can switch back to Original here whenever you’re connected to a Mac.")
 check("the footnote, on an iPhone: its own device's word", C.Copy.footnote(device: "iPhone").contains("this iPhone’s Home Screen")
       && !C.Copy.footnote(device: "iPhone").contains("iPad"))
 check("the footnote names the standard's title as the way back", C.Copy.footnote(device: "iPad").contains("switch back to \(C.standard.title) here"))
@@ -118,8 +119,8 @@ check("the footnote says the way back needs a Mac connected (Settings is a sessi
       C.Copy.footnote(device: "iPad").hasSuffix("whenever you’re connected to a Mac.")
       && !C.Copy.footnote(device: "iPad").lowercased().contains("always"))
 check("a tile's hint: what choosing it does; the one set, that it is Sill's icon now",
-      C.Copy.hint(selected: false) == "Changes Sill’s icon on the Home Screen to this one." && C.Copy.hint(selected: true) == "Sill’s icon now.")
-check("the refusal's words", C.Copy.failed == "Sill’s icon didn’t change. Try again in a moment.")
+      C.Copy.hint(selected: false) == "Changes Sill Voice’s icon on the Home Screen to this one." && C.Copy.hint(selected: true) == "Sill Voice’s icon now.")
+check("the refusal's words", C.Copy.failed == "Sill Voice’s icon didn’t change. Try again in a moment.")
 check("the words use typographic apostrophes, never a straight one",
       ([C.Copy.footnote(device: "iPad"), C.Copy.hint(selected: false), C.Copy.hint(selected: true), C.Copy.failed]
         + C.allCases.flatMap { [$0.title, $0.spoken, $0.credit ?? ""] } + K.allCases.map(\.title)).allSatisfy { !$0.contains("'") })
@@ -247,7 +248,7 @@ let macInfo = read("Packaging/Info.plist") ?? ""
 check("Sill for Mac's icon is the original (Packaging/Info.plist's CFBundleIconName is AppIcon)",
       macInfo.range(of: "<key>CFBundleIconName</key>\\s*<string>\(C.standard.iconName)</string>", options: .regularExpression) != nil)
 check("Scripts/make-app.sh compiles the original's document for Sill for Mac, and no alternate",
-      (read("Scripts/make-app.sh") ?? "").contains("[ -d Packaging/\(C.standard.iconName).icon ]")
+      (read("Scripts/make-app.sh") ?? "").contains("doc=\"$PWD/Packaging/\(C.standard.iconName).icon\"")
       && C.alternateIconNames.allSatisfy { !(read("Scripts/make-app.sh") ?? "").contains("doc=\"$PWD/Packaging/\($0).icon\"") })
 
 print("app-icon: \(passes) passed, \(fails) failed")

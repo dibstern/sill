@@ -8,4 +8,6 @@ With Mac permission, tapping Start listening uses the iOS microphone. Audio goes
 
 Stop listening ends the microphone turn. Disconnect ends the stream. Revoke a device to prevent it connecting again. Tailscale Only is a separate, optional Mac setting. It restricts incoming sessions, without restricting internet traffic from Skydive, Apple, Tailscale, GitHub or your other apps. Update checks contact GitHub and expose normal network request metadata. You can disable checks in Settings.
 
+The installer reads public certificates and valid signing identities from your Mac Keychain. Xcode uses your selected Apple team and may register the app identifier and the selected device with Apple, including its name and device ID. Temporary device selection files are removed on exit. The signed iPhone app and export logs may contain device identifiers. Keep the Personal folder private. The installer does not upload your keys or signed build to GitHub.
+
 This preview requires physical-device testing. It has not undergone a security audit or App Review.

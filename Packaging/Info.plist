@@ -8,7 +8,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>Sill Voice</string>
 	<key>CFBundleExecutable</key>
-	<string>Sill</string>
+	<string>SillVoice</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIconName</key>
@@ -18,7 +18,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Sill</string>
+	<string>Sill Voice</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,18 +33,18 @@
 	<true/>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_sill._tcp</string>
+		<string>_sillvoice._tcp</string>
 	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>Sill is free and open source.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Sill makes this Mac visible to your iPhone and iPad on the same network so they can stream its windows.</string>
+	<string>Sill Voice lets your iPhone or iPad find this Mac on the local network and stream its windows.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Sill lists the apps on your external drives in the Apps list on your iPhone and iPad.</string>
+	<string>Sill Voice shows apps installed on external drives in the Apps list on your iPhone or iPad.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Sill silences this Mac’s speakers while its screen is dark, when Silence this Mac’s speakers too is on. Nothing is recorded or saved.</string>
+	<string>Sill Voice uses audio capture to mute the speakers when you choose to silence this Mac while its screen is dark. This feature saves no audio.</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

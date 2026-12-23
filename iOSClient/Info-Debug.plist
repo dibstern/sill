@@ -13,14 +13,14 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Finds your Mac on the local network.</string>
+	<string>Sill Voice finds Macs running Sill Voice on your local network.</string>
 	<!-- DEBUG ONLY: Info.plist (the Release configuration's) plus `_silltest._tcp`, which the Debug
 	     build browses for with -SillServiceType _silltest._tcp: the simulator refuses a browse for
 	     a type this list does not declare (-65555 NoAuth, docs/home-pairing-plan.md, H0's P5). A
 	     key added to Info.plist goes here too; nothing else may differ. -->
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_sill._tcp</string>
+		<string>_sillvoice._tcp</string>
 		<string>_silltest._tcp</string>
 	</array>
 	<!-- Picture in Picture (docs/picture-in-picture-plan.md): AVKit takes a picture into iOS's floating
@@ -35,8 +35,8 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>When you tap Start listening, Sill Voice sends your microphone audio to Skydive on your paired Mac until you stop or leave the app.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Sill scans the code on your Mac to pair with it.</string>
-	<!-- sill://pair links from the Camera or Messages. Never acted on without a confirmation, since
+	<string>Sill Voice uses the camera to scan the pairing code on your Mac.</string>
+	<!-- sillvoice://pair links from the Camera or Messages. Never acted on without a confirmation, since
 	     another app could claim the scheme too; the in-app scanner is the main path. -->
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -45,7 +45,7 @@
 			<string>com.dibstern.sillvoice.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>sill</string>
+				<string>sillvoice</string>
 			</array>
 		</dict>
 	</array>
@@ -76,6 +76,6 @@
 	<true/>
 	<!-- Save to Photos (PhotoSaver): add-only access, never read access, asked the first time. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Sill saves photos and videos from your Mac to your library.</string>
+	<string>Sill Voice saves photos and videos you receive from your Mac to your library.</string>
 </dict>
 </plist>

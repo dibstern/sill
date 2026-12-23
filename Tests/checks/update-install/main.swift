@@ -24,7 +24,7 @@ check(P.pinnedRequirement == pinned, "the pinned requirement: \(P.pinnedRequirem
 check(release.signer == pinned, "release signs with the pinned requirement")
 check(release.notarized && release.stapledTicket && release.hardenedRuntime && release.runningRequirement, "release: notarized, stapled, runtime, the running requirement")
 check(release.identifier == "com.dibstern.sillvoice.mac" && release.teamID == "VOICE_TEAM", "release: identifier and team")
-check(release.bundleName == "Sill.app" && release.executable == "Sill", "release: Sill.app/Contents/MacOS/Sill")
+check(release.bundleName == "Sill Voice.app" && release.executable == "SillVoice", "Voice release path and executable")
 check(release.entitlements == [.string(key: "com.apple.application-identifier", value: "VOICE_TEAM.com.dibstern.sillvoice.mac"),
                                .string(key: "com.apple.developer.team-identifier", value: "VOICE_TEAM"),
                                .arrayContaining(key: "keychain-access-groups", value: "VOICE_TEAM.com.dibstern.sillvoice.mac")],

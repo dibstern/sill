@@ -3,7 +3,7 @@ import StreamProtocol
 
 /// Who each door admits (docs/home-pairing-plan.md §4.2), in one place for both listeners: the
 /// home door (Bonjour, an ephemeral port; TLS in Sill.app and in SillHost --pairing) and the remote
-/// door (port 7455). The remote door's rules are RemoteServer's, moved here unchanged but one:
+/// door (port 7465). The remote door's rules are RemoteServer's, moved here unchanged but one:
 /// pairing there needs a window the remote door takes proofs for, never one a device opened by
 /// asking. The home door's are new. The Door that runs both listeners' admission asks these.
 ///

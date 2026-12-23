@@ -493,7 +493,7 @@ enum MockCatalog {
                          MacAddress(host: "192.168.1.20", kind: MacAddress.lan, via: "Wi\u{2011}Fi")]
         if internet { addresses.append(MacAddress(host: "203.0.113.9", kind: MacAddress.internet, via: "Router")) }
         return MacInfo(macID: "A3C5HR4RBV67YR21", name: "Mac mini", issuedAt: 1_790_265_600, remoteAccess: remoteAccess,
-                       remotePort: 7455, internet: internet, addresses: remoteAccess ? addresses : [])
+                       remotePort: 7465, internet: internet, addresses: remoteAccess ? addresses : [])
     }
 
     /// One second of link numbers with this round trip (ms), for the route line.
@@ -681,7 +681,7 @@ enum MockCatalog {
         case remotedial    // "Connecting to Mac mini remotely…"
         case remotefail    // a remote dial's failure, -SillRemoteFailure vpnoff|timeout|timeoutip|refused|dns|wrongmac|revoked|notsill|gaveup|quit|removed|remoteoff
         case camera        // Add a Mac with the camera refused
-        case externalpair  // an outside sill://pair link waiting for its confirmation
+        case externalpair  // an outside sillvoice://pair link waiting for its confirmation
         // Pairing at home (docs/home-pairing-plan.md §7.3–7.9). Each row's word is DiscoveryPolicy.rowWord's.
         case homerows        // a saved Wi-Fi row, Not paired, an unpaired Wired (the cable), a Wired row through a USB Ethernet adapter (Not paired), an open door's (Not paired), Update Sill, long names
         case homeasking      // a tap on a Not paired row: "Pairing with Mac mini…", the row lit
@@ -718,7 +718,7 @@ enum MockCatalog {
             return nil
         }
         return PairLink(fingerprint: Data((0..<32).map { UInt8($0 &* 7 &+ 3) }), secret: Data(repeating: 0x16, count: 16),
-                        name: "Mac mini", port: 7455, addresses: addresses)
+                        name: "Mac mini", port: 7465, addresses: addresses)
     }
 
     static func connectClient(_ c: ConnectCase) -> StreamClient {
@@ -728,7 +728,7 @@ enum MockCatalog {
         /// A row as `recomputeMacs` makes it: Direct only for a Direct row. No wired interface: the
         /// mock never dials.
         func mac(_ name: String, _ method: DiscoveryPolicy.Method?) -> FoundMac {
-            FoundMac(name: name, endpoint: .service(name: name, type: "_sill._tcp", domain: "local.", interface: nil),
+            FoundMac(name: name, endpoint: .service(name: name, type: "_sillvoice._tcp", domain: "local.", interface: nil),
                      route: method == .direct ? .direct : .network, method: method)
         }
         func remote(_ name: String, _ id: String) -> FoundMac { FoundMac(name: name, endpoint: nil, route: .remote, macID: id) }
@@ -742,7 +742,7 @@ enum MockCatalog {
                   saved: Bool = false, revoked: Bool = false, homeTLS: Bool = false, cable: Bool = false) -> FoundMac {
             let word = DiscoveryPolicy.rowWord(door: door, saved: saved, revoked: revoked, homeTLS: homeTLS,
                                                debug: StreamClient.debugBuild, method: method, cable: cable)
-            return FoundMac(name: name, endpoint: .service(name: name, type: "_sill._tcp", domain: "local.", interface: nil),
+            return FoundMac(name: name, endpoint: .service(name: name, type: "_sillvoice._tcp", domain: "local.", interface: nil),
                             route: method == .direct ? .direct : .network, macID: saved ? "HOMEPAIRING\(name.count)" : nil,
                             method: method, door: door, homeWord: word)
         }
@@ -879,7 +879,7 @@ enum MockCatalog {
             // picture kept) show the placeholder.
             let wiredWord = DiscoveryPolicy.rowWord(door: .pairingRequired, saved: true, revoked: false, homeTLS: true,
                                                     debug: StreamClient.debugBuild, method: .wired, cable: true)
-            let mini = FoundMac(name: "Mac mini", endpoint: .service(name: "Mac mini", type: "_sill._tcp", domain: "local.", interface: nil),
+            let mini = FoundMac(name: "Mac mini", endpoint: .service(name: "Mac mini", type: "_sillvoice._tcp", domain: "local.", interface: nil),
                                 route: .network, savedByName: "HOMEPAIRING8", method: .wired, door: .pairingRequired, homeWord: wiredWord)
             let miniRemote = remote("Mac mini", "HOMEPAIRING8")
             let pro = remote("Noah Saffer’s MacBook Pro in the Studio", "A3C5HR4RBV67YR21")
@@ -910,9 +910,9 @@ enum MockCatalog {
     /// The status line of each remote failure, in the words the device uses (RemoteCopy).
     static func failureCopy(_ kind: String) -> String {
         let device = StreamClient.deviceWord
-        let vpn = RemoteDialPolicy.Candidate(host: "100.101.102.103", port: 7455, kind: MacAddress.vpn, via: "Tailscale")
-        let name = RemoteDialPolicy.Candidate(host: "mac-mini.tail1234.ts.net", port: 7455, kind: MacAddress.vpn, via: "Tailscale")
-        let router = RemoteDialPolicy.Candidate(host: "203.0.113.9", port: 7455, kind: MacAddress.internet, via: "Router")
+        let vpn = RemoteDialPolicy.Candidate(host: "100.101.102.103", port: 7465, kind: MacAddress.vpn, via: "Tailscale")
+        let name = RemoteDialPolicy.Candidate(host: "mac-mini.tail1234.ts.net", port: 7465, kind: MacAddress.vpn, via: "Tailscale")
+        let router = RemoteDialPolicy.Candidate(host: "203.0.113.9", port: 7465, kind: MacAddress.internet, via: "Router")
         func copy(_ f: RemoteDialPolicy.Failure, _ c: RemoteDialPolicy.Candidate?) -> String {
             RemoteCopy.dialFailure(f, mac: "Mac mini", candidate: c, vpnName: "Tailscale", device: device)
         }

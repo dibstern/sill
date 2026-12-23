@@ -4,8 +4,8 @@ import CoreServices
 import StreamProtocol
 
 /// Where files from devices land on the Mac, and how (docs/files-plan.md §7.1, §7.3 and §11): the
-/// destination (Downloads › Sill unless the Mac's person chose another folder) and its hidden staging folder
-/// `.Sill Incoming`, on the same volume so the last move is atomic. A file is written there under a name of
+/// destination (Downloads › Sill Voice unless the Mac's person chose another folder) and its hidden staging folder
+/// `.Sill Voice Incoming`, on the same volume so the last move is atomic. A file is written there under a name of
 /// Sill's own (`<transfer>-<file>.part`, created new and never through a link, mode 0600), hashed as it is
 /// written, and only once it is whole and its size and SHA-256 are the sender's is it marked as downloaded
 /// (`com.apple.quarantine` with Sill as the agent, so Gatekeeper checks an app, a package or a script in it
@@ -18,7 +18,7 @@ import StreamProtocol
 /// (the quarantine's keys); checked on its own on a scratch folder (`Tests/checks/file-store`).
 package final class FileStore {
     /// The hidden staging folder inside the destination.
-    package static let stagingName = ".Sill Incoming"
+    package static let stagingName = ".Sill Voice Incoming"
 
     package enum Failure: Error, Equatable {
         /// The volume is full (ENOSPC, EDQUOT).
@@ -51,19 +51,19 @@ package final class FileStore {
 
     package let destination: URL
     package var staging: URL { destination.appendingPathComponent(Self.stagingName, isDirectory: true) }
-    /// What a kept file is marked as coming from: "‹device›, through Sill" in Get Info's Where from.
+    /// What a kept file is marked as coming from: "‹device›, through Sill Voice" in Get Info's Where from.
     private let agentBundleID: String
 
-    package init(destination: URL, agentBundleID: String = Bundle.main.bundleIdentifier ?? "me.saffer.sill.mac") {
+    package init(destination: URL, agentBundleID: String = Bundle.main.bundleIdentifier ?? "com.dibstern.sillvoice.mac") {
         self.destination = destination.standardizedFileURL
         self.agentBundleID = agentBundleID
     }
 
-    /// Downloads › Sill: a folder Sill makes, so macOS asks nothing (NSDownloadsFolderUsageDescription).
+    /// Downloads › Sill Voice: a folder Sill makes, so macOS asks nothing (NSDownloadsFolderUsageDescription).
     package static var defaultDestination: URL {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
-        return downloads.appendingPathComponent("Sill", isDirectory: true)
+        return downloads.appendingPathComponent("Sill Voice", isDirectory: true)
     }
 
     /// The destination and its staging folder, made if they are missing (0755 and 0700). Neither may be a
@@ -168,12 +168,12 @@ package final class FileStore {
         var u = url
         var values = URLResourceValues()
         values.quarantineProperties = [
-            kLSQuarantineAgentNameKey as String: "Sill",
+            kLSQuarantineAgentNameKey as String: "Sill Voice",
             kLSQuarantineAgentBundleIdentifierKey as String: agentBundleID,
             kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
         ]
         do { try u.setResourceValues(values) } catch { throw Failure.cantSave("quarantine: \(error.localizedDescription)") }
-        let from = "\(SafeText.label(device)), through Sill"
+        let from = "\(SafeText.label(device)), through Sill Voice"
         if let plist = try? PropertyListSerialization.data(fromPropertyList: [from], format: .binary, options: 0) {
             _ = plist.withUnsafeBytes { setxattr(url.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, plist.count, 0, XATTR_NOFOLLOW) }
         }

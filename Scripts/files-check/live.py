@@ -66,16 +66,16 @@ class Host:
     def link(self):
         for _ in range(50):
             for _, l in self.lines:
-                m = re.search(r"(sill://pair\S+)", l)
+                m = re.search(r"(sillvoice://pair\S+)", l)
                 if m: return m.group(1)
             time.sleep(0.1)
         return None
 
     def kept(self):
-        return sorted(n for n in os.listdir(self.files) if n != ".Sill Incoming")
+        return sorted(n for n in os.listdir(self.files) if n != ".Sill Voice Incoming")
 
     def partials(self):
-        d = os.path.join(self.files, ".Sill Incoming")
+        d = os.path.join(self.files, ".Sill Voice Incoming")
         return sorted(os.listdir(d)) if os.path.isdir(d) else []
 
 
@@ -153,10 +153,10 @@ def case_send(out):
         q = q.decode("utf-8", "replace") if q is not None else None
         verdict(q is not None and q.split(";")[0] != "", f"quarantined: {q}")
         wf = where_from(os.path.join(h.files, "three-mb.bin"))
-        verdict(isinstance(wf, list) and any(isinstance(w, str) and w.endswith(", through Sill") for w in wf), f"a Where from: {wf}")
+        verdict(isinstance(wf, list) and any(isinstance(w, str) and w.endswith(", through Sill Voice") for w in wf), f"a Where from: {wf}")
         mode = oct(os.stat(os.path.join(h.files, "three-mb.bin")).st_mode & 0o777)
         verdict(mode == "0o644", f"mode 0644: {mode}")
-        verdict(h.partials() == [], f"nothing left in .Sill Incoming: {h.partials()}")
+        verdict(h.partials() == [], f"nothing left in .Sill Voice Incoming: {h.partials()}")
         saved = h.all(r"^Files: saved 5 files")
         verdict(bool(saved), f"one saved line, counts and sizes: {saved[:1]}")
         names = [n for n, _ in sizes if n != "one.bin"]

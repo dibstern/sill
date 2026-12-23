@@ -239,7 +239,7 @@ jobs:
         if: steps.mode.outputs.mode == 'adhoc'
         run: |
           Scripts/make-app.sh
-          app=.build/Sill.app
+          app=".build/Sill Voice.app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
           codesign --verify --strict "$app"

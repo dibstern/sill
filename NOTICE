@@ -5,7 +5,9 @@ Base revision 0c776bc5ebfeff93aef9ab7c629a204ae211cda4. Licensed under Apache 2.
 Modified in December 2026 for the dibstern/sill fork. Changes include native
 Skydive microphone transport, controls, Tailscale route restrictions, build
 scripts, test coverage, update trust and independent signing identifiers,
-including the identifiers in Packaging/SillRelease.entitlements.
+including the identifiers in Packaging/SillRelease.entitlements. The fork
+adds original Voice app and menu bar icons, separate local discovery,
+storage, virtual display identifiers and a local USB installer.
 
-The upstream developer does not publish or support this fork. The existing
-icons and working name are for personal testing pending final branding.
+The upstream developer does not publish or support this fork. The name and
+upstream alternate icons are for personal testing pending public release review.

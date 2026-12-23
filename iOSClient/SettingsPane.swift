@@ -225,7 +225,7 @@ enum SettingsPane {
         case done
         /// DEBUG `-SillSettingsCloseAt`: Done's stand-in.
         case harness
-        /// The pairing overlay or the tour covers the stream next (Pair This iPad…, an outside sill://pair link,
+        /// The pairing overlay or the tour covers the stream next (Pair This iPad…, an outside sillvoice://pair link,
         /// a tour's start).
         case overlay
         /// Take the Tour: the tour of the layout on screen runs next.
