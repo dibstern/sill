@@ -374,7 +374,7 @@ base.flags = 0x10000
 base.entitlements = ["com.apple.application-identifier": .string("VOICE_TEAM.com.dibstern.sillvoice.mac"),
                      "com.apple.developer.team-identifier": .string("VOICE_TEAM"),
                      "keychain-access-groups": .strings(["VOICE_TEAM.com.dibstern.sillvoice.mac"])]
-base.plist = ["CFBundleIdentifier": "com.dibstern.sillvoice.mac", "CFBundleExecutable": "Sill", "CFBundleShortVersionString": "0.4.0",
+base.plist = ["CFBundleIdentifier": "com.dibstern.sillvoice.mac", "CFBundleExecutable": "SillVoice", "CFBundleShortVersionString": "0.4.0",
               "CFBundleVersion": "120", "LSMinimumSystemVersion": "14.0"]
 base.cdhashes = cd
 let macOS = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
@@ -405,6 +405,7 @@ let bundleCases: [((inout P.BundleFacts) -> Void, P.BundleProblem)] = [
     ({ $0.entitlements["com.apple.security.get-task-allow"] = .bool(true) }, .debuggable),
     ({ $0.plist["CFBundleIdentifier"] = "com.dibstern.sillvoice.other" }, .info("CFBundleIdentifier")),
     ({ $0.plist["CFBundleExecutable"] = "Other" }, .info("CFBundleExecutable")),
+    ({ $0.plist["CFBundleExecutable"] = "Sill" }, .info("CFBundleExecutable")),
     ({ $0.plist["CFBundleShortVersionString"] = "0.4.0-beta" }, .info("CFBundleShortVersionString")),
     ({ $0.plist["CFBundleShortVersionString"] = nil }, .info("CFBundleShortVersionString")),
     ({ $0.plist["CFBundleVersion"] = "120a" }, .info("CFBundleVersion")),
