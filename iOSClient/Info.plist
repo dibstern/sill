@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Modified for the independent Sill Voice fork. See NOTICE. -->
 <plist version="1.0">
 <dict>
 	<!-- iPhones with ProMotion hold app rendering at 60 Hz unless the app asks; the stream is 120 fps
@@ -28,6 +29,8 @@
 		<string>audio</string>
 	</array>
 	<!-- Add a Mac: the embedded scanner reads the pairing code the Mac shows. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>When you tap Start listening, Sill Voice sends your microphone audio to Skydive on your paired Mac until you stop or leave the app.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Sill scans the code on your Mac to pair with it.</string>
 	<!-- sill://pair links from the Camera or Messages. Never acted on without a confirmation, since
@@ -36,7 +39,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>me.saffer.sill.pair</string>
+			<string>com.dibstern.sillvoice.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>sill</string>

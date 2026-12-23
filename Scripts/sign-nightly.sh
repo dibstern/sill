@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified for the independent Sill Voice fork. See NOTICE.
 # Signs tonight's nightly for Update Now (docs/one-click-update-plan.md §16; docs/release-checklist.md,
 # Nightlies). The nightly key is not the update key: it is a GitHub Actions secret of the environment
 # `nightly` (SILL_NIGHTLY_UPDATE_KEY), held for nightly.yml alone, and Sill trusts it only for the nightly
@@ -71,7 +72,7 @@ ditto -x -k --noqtn --norsrc --noextattr "$zip" "$work/unpacked"
 app="$work/unpacked/Sill.app"
 plist="$app/Contents/Info.plist"
 value() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
-[ "$(value CFBundleIdentifier)" = me.saffer.sill.mac ] || die "not me.saffer.sill.mac"
+[ "$(value CFBundleIdentifier)" = com.dibstern.sillvoice.mac ] || die "not com.dibstern.sillvoice.mac"
 [ "$(value SillChannel)" = nightly ] || die "the app isn't a nightly (no SillChannel = nightly in its Info.plist): release.sh --nightly makes one"
 commit="$(git -C "$root" rev-parse --verify HEAD)"
 [ "$(value SillCommit)" = "$commit" ] || die "the app was built from $(value SillCommit), not from this commit $commit"

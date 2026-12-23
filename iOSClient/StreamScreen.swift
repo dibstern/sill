@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import SwiftUI
 import Combine
 import StreamProtocol
@@ -469,6 +470,14 @@ struct StreamScreen: View {
                         .position(x: geo.size.width / 2, y: room.midY)
                         .transition(.opacity)
                 }
+                // One control for every stream layout, including Full Screen and the Duo's folded poses.
+                // Its frame follows the actual picture, clear of the bar, keyboard and trackpad.
+                if fileChipAllowed, let panel = tourTargets[.stream] {
+                    SkydiveControl(voice: client.skydiveVoice, landscape: layout == .landscape,
+                                   linkShown: streamLine != nil, noteAction: client.noteAction)
+                        .frame(width: panel.width, height: panel.height)
+                        .position(x: panel.midX, y: panel.midY)
+                }
                 // Files and photos (FileChip, docs/files-plan.md §10): the clipboard chip's place and rules,
                 // and while it shows the clipboard's chip waits (files first: the overview's §2.3).
                 if fileChipAllowed, FileChip.shows(client), let panel = tourTargets[.stream] {
@@ -603,7 +612,8 @@ struct StreamScreen: View {
             // An outside link while streaming: the panel and the keyboard go first, as for Pair This iPad….
             if link != nil { openLinkOverlay() }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            client.skydiveVoice.sceneChanged(phase)
             // A gesture cut short by a scene change never ends: put the transient UI away.
             if phase != .active { scaleOpen = false; windowMenu = nil }
         }
@@ -709,6 +719,7 @@ struct StreamScreen: View {
         // The session is over: a decision still waiting out its beat must not land in the next
         // session's `client.tourSession`.
         .onDisappear {
+            client.skydiveVoice.stop()
             tourWait?.cancel()
             tourWait = nil
             // Shake to Undo back for the rest of the app, should this screen go while hidden.

@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import AppKit
 import Observation
 import Security
@@ -154,6 +155,30 @@ final class AppModel {
                                               displayGuard: Self.bundled)
                 c.keepRunningOnListenerFailure()
                 coordinator = c
+                // Only the app's saved choices count. Ignore command-line defaults.
+                if Self.bundled, let domain = Bundle.main.bundleIdentifier {
+                    let saved = UserDefaults.standard.persistentDomain(forName: domain)
+                    if saved?[Self.tailnetKey] as? Bool == true, !remote.setTailscaleOnly(true) {
+                        // Never fall back to a less restricted listener.
+                        throw NSError(domain: "SillVoice", code: 1, userInfo: [
+                            NSLocalizedDescriptionKey: "Couldn’t restore Tailscale Only. No listeners started."
+                        ])
+                    }
+                    c.skydive?.setEnabled(saved?[Self.voiceKey] as? Bool == true)
+                }
+                if let voice = c.skydive {
+                    voice.onChange = { [weak self, weak voice] in
+                        guard let self else { return }
+                        if voice?.state == .checkMicrophone {
+                            UserDefaults.standard.removeObject(forKey: Self.voiceKey)
+                        }
+                        self.onPresentation?(self.presentation)
+                    }
+                    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,
+                                                                      object: nil, queue: .main) { [weak voice] _ in
+                        Task { @MainActor in voice?.stopListening() }
+                    }
+                }
                 // One path from the controls to the host, synchronous: the host's target equals
                 // settings.config at every main-actor turn, so a device's change and a menu click
                 // never undo each other.
@@ -189,6 +214,32 @@ final class AppModel {
             // Never before the host is up, and also when it could not start: a newer Sill may be the fix.
             startUpdates()
         }
+    }
+
+    private static let voiceKey = "allowSkydiveVoice"
+    private static let tailnetKey = "tailscaleOnly"
+
+    var tailnetBlocker: String? {
+        guard let coordinator, coordinator.canChangeLocalAccess else { return "Disconnect all devices to change this" }
+        if remote?.tailscaleOnly == true { return nil }
+        guard coordinator.status.snapshot.remote?.paired.isEmpty == false else { return "Pair your device first" }
+        guard settings.config.remoteAccess else { return "Turn on Remote Access first" }
+        guard !settings.config.internetAccess else { return "Turn off internet access first" }
+        guard remote?.tailscaleDetected == true else { return "No Tailscale tunnel identified on this Mac" }
+        return nil
+    }
+
+    func setTailscaleOnly(_ on: Bool) {
+        guard tailnetBlocker == nil, remote?.setTailscaleOnly(on) == true else { return }
+        UserDefaults.standard.set(on, forKey: Self.tailnetKey)
+    }
+
+    /// The menu's own command. Neither the phone's settings protocol nor a click
+    /// while a Sill device is connected can authorize the microphone.
+    func setSkydiveVoice(_ on: Bool) {
+        guard let coordinator, let voice = coordinator.skydive, !on || coordinator.canChangeLocalAccess else { return }
+        UserDefaults.standard.set(on, forKey: Self.voiceKey)
+        voice.setEnabled(on)
     }
 
     // MARK: Updates
@@ -274,7 +325,7 @@ final class AppModel {
         guard let task = SecTaskCreateFromSelf(nil),
               let value = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) else { return nil }
         if let groups = value as? [String], !groups.isEmpty {
-            return groups.first { $0.hasSuffix(".me.saffer.sill.mac") } ?? groups.first
+            return groups.first { $0.hasSuffix(".com.dibstern.sillvoice.mac") } ?? groups.first
         }
         if let group = value as? String, !group.isEmpty { return group }
         return nil

@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Network
 import StreamProtocol
@@ -109,6 +110,7 @@ final class StreamServer {
         var lastSentAt: TimeInterval = 0
         /// Its connection is TLS: every remote session, and every home session at a TLS home door.
         var encrypted = false
+        var voiceBudget = SkydiveBudget()
         /// A TLS home session over the USB cable to an iPhone or iPad (CableLink, read at
         /// registration): no radio to keep awake, so no ticks.
         var onCable = false
@@ -201,6 +203,54 @@ final class StreamServer {
     /// The network queue: both doors, their connections, the verify blocks and the timers.
     let queue: DispatchQueue
     private var clients: [ObjectIdentifier: Client] = [:]
+    /// The menu must not grant a new privilege while a device can click it.
+    var hasSessions: Bool { queue.sync { !clients.isEmpty } }
+
+    /// On the network queue, including every listener callback and admission stage.
+    private(set) var tailscaleOnly = false
+
+    /// Switch atomically with the disconnected check. Restored before either listener starts.
+    func setTailscaleOnly(_ on: Bool) -> Bool {
+        queue.sync {
+            guard clients.isEmpty else { return false }
+            tailscaleOnly = on
+            if on { homeDoor?.cancelPending { _ in true } }
+            if started { listener.service = makeService() }
+            return true
+        }
+    }
+
+    /// Strict mode never infers an arrival address from a return route. It needs
+    /// the actual accepted socket's path and an active, identified Mac VPN service.
+    func routeAllowed(_ connection: NWConnection, remoteDoor: Bool, path: NWPath? = nil) -> Bool {
+        guard tailscaleOnly else { return true }
+        guard remoteDoor, case .tls(let home) = homeMode,
+              case .hostPort(let peer, _) = connection.endpoint,
+              let path = path ?? connection.currentPath,
+              case .hostPort(let here, _)? = path.localEndpoint else { return false }
+        let remote = Self.addressText(peer), local = Self.addressText(here)
+        let entries = InterfaceSnapshot.shared.entries()
+        guard let destination = IPBytes.parse(local.text),
+              let tunnel = entries.first(where: { $0.address == destination && $0.up && $0.pointToPoint }),
+              local.scope == nil || local.scope == tunnel.name else { return false }
+        return TailscalePolicy.allows(remoteDoor: remoteDoor, remote: remote.text, local: local.text,
+                                      scope: remote.scope ?? OriginPolicy.scope(ofEndpoint: "\(connection.endpoint)"),
+                                      interfaces: InterfaceSnapshot.policyInterfaces(entries),
+                                      providers: home.trust.snapshot.tailscale)
+    }
+
+    private func checkTunnel(_ client: Client, path: NWPath? = nil) -> Bool {
+        guard tailscaleOnly else { return true }
+        guard !client.revoked else { return false }
+        guard routeAllowed(client.connection, remoteDoor: client.route.isRemote, path: path) else {
+            client.revoked = true
+            client.endedByMac = .cutOff
+            onClientRevoked?(client.connection)
+            client.connection.cancel()
+            return false
+        }
+        return true
+    }
     private var lastParameterSets: Data?
     /// A client was admitted (home door at `.ready`, remote door once paired and checked), with
     /// its route (which door, from where) and, for a home client, its link (ClientLink.route; nil
@@ -217,6 +267,8 @@ final class StreamServer {
     /// A message from a client (selectSource, launchApp), with the lock's reading as it arrived (the
     /// gate's, LockPolicy.restrictive). Called on the network queue.
     var onMessage: ((StreamMessage, NWConnection, LockPolicy.Reading) -> Void)?
+    /// Only installed by the bundled Mac app. Admission is checked again at delivery.
+    var onSkydive: (@MainActor (SkydivePacket, NWConnection, Bool, TimeInterval) -> Void)?
     /// Kinds 34 and 49 from a client (FileHub, docs/files-plan.md §7.2), with the lock's reading as they
     /// arrived, never through `onMessage`; the last argument is called once the message is dealt with (on
     /// any queue). Nil (the harnesses): they go to `onMessage`, which ignores them. Called on the network queue.
@@ -477,7 +529,7 @@ final class StreamServer {
     /// The service to attach: built anew at init, in `start()` and after a Direct Wireless
     /// replacement, so every registration carries a fresh tag. On `queue` (or before `start()`).
     private func makeService() -> NWListener.Service? {
-        guard let s = serviceNameAndType else { return nil }
+        guard !tailscaleOnly, let s = serviceNameAndType else { return nil }
         if let txt = txtRecord?() { return NWListener.Service(name: s.name, type: s.type, domain: nil, txtRecord: txt) }
         return NWListener.Service(name: s.name, type: s.type)
     }
@@ -1020,6 +1072,7 @@ final class StreamServer {
     /// a hello the floor admits: until then it gets nothing, counts for nothing, and prints nothing.
     /// `peerToPeer`: the accepting listener included peer-to-peer Wi-Fi.
     private func accept(_ connection: NWConnection, peerToPeer: Bool) {
+        guard !tailscaleOnly else { connection.cancel(); return }
         if let homeDoor { homeDoor.accept(connection, peerToPeer: peerToPeer); return }
         let client = Client(connection)
         client.acceptedPeerToPeer = peerToPeer
@@ -1100,6 +1153,12 @@ final class StreamServer {
     /// closed with the hold's goodbye, while new sessions are held.
     @discardableResult
     private func register(_ client: Client) -> Bool {
+        if tailscaleOnly {
+            guard client.route.isRemote, client.route.origin == .vpn, client.route.pairedName != nil,
+                  let fp = client.route.fingerprint, case .tls(let home) = homeMode,
+                  home.trust.snapshot.paired[fp] != nil, routeAllowed(client.connection, remoteDoor: true)
+            else { client.connection.cancel(); return false }
+        }
         if let goodbye = heldGoodbye {
             print("Held \(client.connection.endpoint): Sill is restarting to install an update.")
             Self.closeWithGoodbye(goodbye, on: client.connection, queue: queue)
@@ -1141,7 +1200,12 @@ final class StreamServer {
             default: break
             }
         }
-        if !route.isRemote {
+        if route.isRemote, tailscaleOnly {
+            connection.pathUpdateHandler = { [weak self] path in
+                guard let self, self.clients[id] === client else { return }
+                _ = self.checkTunnel(client, path: path)
+            }
+        } else if !route.isRemote {
             client.link = link(connection, path: connection.currentPath)
             connection.pathUpdateHandler = { [weak self] path in
                 guard let self, self.clients[id] === client else { return }
@@ -1418,6 +1482,7 @@ final class StreamServer {
         var otherHomeKeyframeInFlight = false
         var calmHome = 0   // home clients that have lost nothing for HomePacing.calmAfter
         for client in clients.values {
+            if tailscaleOnly, !checkTunnel(client) { continue }
             let second = LinkJudge.Second(sent: client.sentThisSecond, withheld: client.withheldThisSecond, taken: client.takenThisSecond,
                                           waiting: client.pendingBytes, heard: client.lastHeardAt > since)
             client.sentThisSecond = 0
@@ -1818,6 +1883,18 @@ final class StreamServer {
                             client.worstRttSincePrint = -1
                         }
                         self.onClientStats?(c, stats)
+                    }
+                } else if header.kind == .skydiveVoice {
+                    // No per-packet main-actor work for a plain or unpaired connection.
+                    let time = ProcessInfo.processInfo.systemUptime
+                    if let deliverVoice = self.onSkydive, client.route.encrypted, client.route.pairedName != nil,
+                       let packet = SkydivePacket(payload: payload), client.voiceBudget.take(packet, at: time) {
+                        let queue = self.queue
+                        // Preserve the socket's order for a fast Start followed by Stop.
+                        DispatchQueue.main.async {
+                            deliverVoice(packet, c, !arrived.locked, time)
+                            queue.async { client.voiceBudget.delivered() }
+                        }
                     }
                 } else if header.kind == .hello {
                     // The device's hello: the first of this connection counts, a second is skipped

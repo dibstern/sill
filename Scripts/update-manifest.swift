@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -12,7 +13,7 @@ import Security
 // program asks). It reads no network and runs no other program.
 //
 //   update-manifest new-key [--key-file PATH]     make the update key: in the login keychain (service
-//                                                 me.saffer.sill.update-signing, account ed25519, never
+//                                                 com.dibstern.sillvoice.update-signing, account ed25519, never
 //                                                 synced), or a new file of mode 0600; prints the public key
 //   update-manifest new-key --nightly --key-file PATH
 //                                                 make the nightly key (plan §16.8): only ever in a new file,
@@ -39,7 +40,7 @@ import Security
 // program running as him could have it sign; with it, nothing is signed unseen. A key in a file (tests, the
 // rehearsal) has no such prompt.
 
-let service = "me.saffer.sill.update-signing", account = "ed25519"
+let service = "com.dibstern.sillvoice.update-signing", account = "ed25519"
 var args = Array(CommandLine.arguments.dropFirst())
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("update-manifest: \(message)\n".utf8))

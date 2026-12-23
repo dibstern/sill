@@ -1,0 +1,167 @@
+import Foundation
+
+@MainActor
+private final class FakeOutput: SkydiveOutput {
+    var started = 0, writes = 0, stops = 0
+    var startOK = true, writeOK = true, stopOK = true
+    var ready: (@MainActor () -> Void)?
+    var ended: (@MainActor (Bool) -> Void)?
+
+    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (Bool) -> Void) -> Bool {
+        started += 1
+        ready = onListening
+        ended = onStopped
+        return startOK
+    }
+    func write(_ pcm: Data) -> Bool { writes += 1; return writeOK }
+    func stop() -> Bool { stops += 1; return stopOK }
+}
+
+@main
+struct Checks {
+    static func checkRoutes() {
+        precondition(TailscalePolicy.provider("io.tailscale.ipn.macsys.network-extension"))
+        precondition(TailscalePolicy.provider("io.tailscale.ipn.macos"))
+        for fake in [nil, "Tailscale", "io.tailscale.ipn.macsys.fake", "WireGuard"] {
+            precondition(!TailscalePolicy.provider(fake))
+        }
+        for (local, remote) in [("100.64.0.1", "100.127.255.254"),
+                                ("fd7a:115c:a1e0::1", "fd7a:115c:a1e0:ffff::ff")] {
+            let ip = IPBytes.parse(local)!
+            let provider: TailscalePolicy.Interfaces = ["utun4": [ip]]
+            let interfaces = OriginPolicy.Interfaces(kind: ["utun4": .tunnel], owner: [ip: "utun4"])
+            func allows(_ peer: String, _ destination: String?, _ metadata: TailscalePolicy.Interfaces,
+                        via path: OriginPolicy.Interfaces, home: Bool = false, scope: String? = nil) -> Bool {
+                TailscalePolicy.allows(remoteDoor: !home, remote: peer, local: destination, scope: scope,
+                                       interfaces: path, providers: metadata)
+            }
+            precondition(allows(remote, local, provider, via: interfaces))
+            precondition(!allows(remote, local, provider, via: interfaces, home: true))
+            precondition(!allows(remote, local, provider, via: interfaces, scope: "en0"))
+            precondition(!allows(remote, local, [:], via: interfaces))
+            precondition(!allows(remote, nil, provider, via: interfaces))
+            precondition(!allows(remote, local, ["utun3": [ip]], via: interfaces))
+            precondition(!allows(remote, local, provider, via: .init(kind: ["utun4": .lan], owner: [ip: "utun4"])))
+            for bad in [local, "localhost", "127.0.0.1", "10.0.0.1", "100.63.255.255", "100.128.0.0",
+                        "192.168.1.1", "fd7a:115c:a1e1::1", "::1", "fe80::1", "2001:db8::1"] {
+                precondition(!allows(bad, local, provider, via: interfaces))
+                precondition(!allows(remote, bad, provider, via: interfaces) || bad == local)
+            }
+        }
+        print("Tailscale provider, tunnel, IPv4 and IPv6 restrictions OK")
+    }
+
+    @MainActor static func main() {
+        checkRoutes()
+        let a = NSObject(), b = NSObject()
+        defer { withExtendedLifetime((a, b)) {} }
+        let first = ObjectIdentifier(a), second = ObjectIdentifier(b)
+        let pcm = SkydivePacket.pcm(Data(repeating: 5, count: SkydivePacket.byteCount))
+        var time = 0.0, unlocked = true
+        var paired: Set<ObjectIdentifier> = [first, second]
+        var replies = [ObjectIdentifier: SkydivePacket]()
+        let output = FakeOutput()
+        let host = SkydiveHost(output: output, now: { time })
+        host.trusted = { paired.contains($0) }
+        host.unlocked = { unlocked }
+        host.send = { replies[$1] = $0 }
+        @MainActor func issue(_ packet: SkydivePacket, secondPhone: Bool = false, open: Bool = true, delay: Double = 0) {
+            host.receive(packet, from: secondPhone ? second : first, arrivedUnlocked: open, at: time - delay)
+        }
+        @MainActor func begin() {
+            time += 1
+            issue(.start)
+            precondition(host.state == .starting)
+            output.ready?()
+            precondition(host.state == .listening && replies[first] == .listening)
+        }
+
+        issue(.start) // no probe yet
+        precondition(replies.isEmpty)
+        issue(.probe)
+        issue(.start)
+        precondition(!host.enabled && replies[first] == .disabled && output.started == 0)
+        host.setEnabled(true)
+        precondition(replies[first] == .ready)
+        issue(.start, open: false)
+        issue(.start, delay: 2)
+        precondition(output.started == 0)
+        issue(.probe, secondPhone: true)
+        begin()
+        issue(.start, secondPhone: true)
+        precondition(replies[second] == .busy)
+        issue(pcm, secondPhone: true)
+        issue(.stop, secondPhone: true)
+        precondition(output.writes == 0 && output.stops == 0 && host.state == .listening)
+        issue(pcm)
+        precondition(output.writes == 1)
+        let staleStop = output.ended
+        issue(.stop)
+        precondition(output.stops == 1 && replies[first] == .idle)
+        begin()
+        staleStop?(true)
+        precondition(host.state == .listening)
+        time += 2.6
+        host.check()
+        precondition(host.state == .idle && replies[first] == .failed)
+        begin()
+        issue(pcm)
+        time += 1.6
+        issue(pcm)
+        precondition(host.state == .idle && output.writes == 2)
+        begin()
+        issue(pcm, delay: 0.4)
+        precondition(host.state == .idle && output.writes == 2)
+        begin()
+        unlocked = false
+        host.refresh(interrupted: true)
+        precondition(host.state == .idle && replies[first] == .disabled)
+        unlocked = true
+        host.refresh()
+        precondition(host.state == .idle && replies[first] == .ready)
+        begin()
+        paired.remove(first)
+        issue(pcm)
+        precondition(host.state == .idle && output.writes == 2)
+        issue(.probe)
+        issue(.start)
+        precondition(host.state == .idle)
+        paired.insert(first)
+        issue(.probe)
+        begin()
+        host.leave(first)
+        precondition(host.state == .idle)
+        issue(.probe)
+        begin()
+        output.ended?(true)
+        precondition(host.state == .idle && replies[first] == .idle)
+        begin()
+        host.setEnabled(false)
+        precondition(host.state == .idle && replies[first] == .disabled)
+        host.setEnabled(true)
+        time += 1
+        issue(.start)
+        time += 6.1
+        host.check()
+        output.ready?()
+        precondition(host.state == .idle && replies[first] == .failed)
+        begin()
+        output.stopOK = false
+        host.stopListening()
+        precondition(host.state == .checkMicrophone && replies[first] == .disabled)
+        time += 1
+        issue(.start)
+        precondition(host.state == .checkMicrophone)
+
+        var budget = SkydiveBudget()
+        for _ in 0..<12 { precondition(budget.take(pcm, at: 0)) }
+        precondition(!budget.take(pcm, at: 0))
+        precondition(budget.take(.stop, at: 0))
+        for _ in 0..<13 { budget.delivered() }
+        precondition(!budget.take(.listening, at: 0))
+        for _ in 0..<6 { precondition(budget.take(pcm, at: 0)); budget.delivered() }
+        precondition(!budget.take(pcm, at: 0))
+        for i in 1...500 { precondition(budget.take(pcm, at: Double(i) / 50)); budget.delivered() }
+        print("Skydive host consent, pairing, ownership, lock, failure, freshness and limits OK")
+    }
+}

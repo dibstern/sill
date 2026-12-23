@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import AppKit
 import SwiftUI
 import SillHostCore
@@ -18,6 +19,7 @@ struct MenuEntry: Equatable {
         case setVirtualDesktop(Bool)
         case setDirectWireless(Bool)
         case setSendAudio(Bool)
+        case setSkydiveVoice(Bool), stopSkydive, setTailscaleOnly(Bool)
         case setMaxFPS(Int), setBitrate(Int), setCaptureScale(CGFloat)
         case toggleLaunchAtLogin
         case showLog, showSettings, quit
@@ -192,8 +194,35 @@ enum MenuBuilder {
         // Update Now's own choice where it has one (a nightly), else the check's.
         let update = (model.updater.offered ?? model.updates.offer).flatMap { offer in model.updates.runningVersion.map { (offer: offer, running: $0) } }
         if update != nil { model.updater.refresh() }
-        return entries(presentation: model.presentation, config: model.settings.config, login: login, permissions: permissions,
-                       update: update, install: model.updater.menu)
+        var menu = entries(presentation: model.presentation, config: model.settings.config, login: login, permissions: permissions,
+                           update: update, install: model.updater.menu)
+        if let host = model.coordinator, let voice = host.skydive {
+            if let remote = model.remote {
+                let only = remote.tailscaleOnly, blocker = model.tailnetBlocker
+                let note = only && !remote.tailscaleDetected ? "No recognized tunnel. Connections blocked."
+                    : blocker ?? "Only paired devices through Tailscale"
+                menu.insert(MenuEntry(kind: .item, title: "Tailscale Only", subtitle: note, checked: only,
+                                      enabled: blocker == nil, attention: only && !remote.tailscaleDetected,
+                                      action: .setTailscaleOnly(!only)), at: 1)
+                if only, let index = menu.firstIndex(where: { $0.action == .showPairing }) {
+                    menu[index].enabled = false
+                    menu[index].subtitle = "Turn off Tailscale Only to pair another device"
+                }
+            }
+            let canChange = voice.enabled || host.canChangeLocalAccess
+            var note = canChange ? "Paired devices can speak through BlackHole 2ch" : "Disconnect devices before enabling"
+            if voice.state == .checkMicrophone {
+                note = "Check Skydive and reset the Mac’s default input"
+            }
+            menu.insert(MenuEntry(kind: .item, title: "Allow Skydive Voice", subtitle: note,
+                                  checked: voice.enabled, enabled: canChange, attention: voice.state == .checkMicrophone,
+                                  action: .setSkydiveVoice(!voice.enabled)), at: 1)
+            if voice.state == .starting || voice.state == .listening {
+                menu.insert(MenuEntry(kind: .item, title: "Stop Listening", subtitle: "Skydive is using a paired microphone",
+                                      action: .stopSkydive), at: 1)
+            }
+        }
+        return menu
     }
 
     /// The menu as text, for the previews: "✓" checked, "⚠" attention, "(off)" disabled.
@@ -262,12 +291,26 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// The glyph, tooltip and accessibility label for a new presentation.
     func show(_ p: StatusPresentation) {
         guard let button = item.button else { return }
-        if glyph != p.glyph {
-            glyph = p.glyph
-            button.image = StatusGlyph.image(p.glyph)
+        let voice = model.coordinator?.skydive?.state ?? .idle
+        if voice != .idle {
+            glyph = nil
+            let warning = voice == .checkMicrophone
+            let label = warning ? "Check Skydive and reset the Mac’s default input" : "Skydive microphone active"
+            let symbol = warning ? "exclamationmark.triangle.fill" : "mic.fill"
+            let config = NSImage.SymbolConfiguration(paletteColors: [warning ? .systemOrange : .systemRed])
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(config)
+            image?.isTemplate = false
+            button.image = image
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+        } else {
+            if glyph != p.glyph {
+                glyph = p.glyph
+                button.image = StatusGlyph.image(p.glyph)
+            }
+            button.toolTip = p.tooltip
+            button.setAccessibilityLabel(p.accessibilityLabel)
         }
-        button.toolTip = p.tooltip
-        button.setAccessibilityLabel(p.accessibilityLabel)
         // A device joining while the menu is open makes the card taller.
         if menuOpen { card.frame.size = card.fittingSize }
     }
@@ -335,6 +378,28 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .setVirtualDesktop(let on): model.settings.config.virtualDesktop = on
         case .setDirectWireless(let on): model.settings.config.directWireless = on
         case .setSendAudio(let on): model.settings.config.sendAudio = on
+        case .stopSkydive: model.coordinator?.skydive?.stopListening()
+        case .setTailscaleOnly(let on):
+            guard model.tailnetBlocker == nil else { return }
+            let alert = NSAlert()
+            alert.messageText = on ? "Restrict sessions to Tailscale?" : "Restore other connection methods?"
+            alert.informativeText = on
+                ? "Only previously paired devices can connect through the Tailscale app. Local network, USB, Direct Wireless and new pairing will be blocked until you turn this off on the Mac."
+                : "Sill will accept connections according to your Devices and Remote Access settings again."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: on ? "Tailscale Only" : "Restore")
+            if alert.runModal() == .alertSecondButtonReturn { model.setTailscaleOnly(on) }
+        case .setSkydiveVoice(let on):
+            if on {
+                guard model.coordinator?.canChangeLocalAccess == true else { return }
+                let alert = NSAlert()
+                alert.messageText = "Allow paired devices to speak to Skydive?"
+                alert.informativeText = "A paired device can issue voice commands on your unlocked Mac. During a turn, the Mac’s default microphone switches to BlackHole 2ch. Other apps using that input may hear the device too. You can stop listening or revoke access here."
+                alert.addButton(withTitle: "Cancel")
+                alert.addButton(withTitle: "Allow Voice")
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+            }
+            model.setSkydiveVoice(on)
         case .setMaxFPS(let fps): model.settings.config.maxFPS = fps
         case .setBitrate(let bitrate): model.settings.config.bitrate = bitrate
         case .setCaptureScale(let scale): model.settings.config.captureScale = scale

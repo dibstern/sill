@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified for the independent Sill Voice fork. See NOTICE.
 # Builds the encoder-free sound harness (docs/audio-plan.md §11; run.sh's first step):
 #   - the host: the working tree's Sources/SillHost/StreamServer.swift with the neighbours it compiles
 #     with (Scripts/pacing/build.sh's list) and the sound's host files (AudioPipeline, AudioSourceRule,
@@ -18,7 +19,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 out="$root/.build/audio"
 cd "$root"
-host_files=(StreamServer Backlog CableLink ClientLink DeviceGate Door DoorPolicy HomePacing HostIdentity HostLog InterfaceSnapshot KeyStrokes
+host_files=(StreamServer SkydiveHost Backlog CableLink ClientLink DeviceGate Door DoorPolicy HomePacing HostIdentity HostLog InterfaceSnapshot KeyStrokes
             LinkJudge LockPolicy OriginPolicy PairingWindow PointerControl PointerWatch RefusalSummary Stats
             AudioPipeline AudioSourceRule SyntheticAudio TestTone)
 

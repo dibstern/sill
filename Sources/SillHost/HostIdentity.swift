@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Security
 import Network
@@ -323,6 +324,7 @@ struct TrustSnapshot: Sendable {
     var requirePairing = true
     /// Interface → network service name ("utun4" → "Tailscale"), for a session's route label.
     var serviceNames: [String: String] = [:]
+    var tailscale: TailscalePolicy.Interfaces = [:]
 }
 
 /// The lock around the current TrustSnapshot.

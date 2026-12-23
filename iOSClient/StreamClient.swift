@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Network
 import QuartzCore
@@ -173,7 +174,11 @@ final class StreamClient: ObservableObject {
 
     // Remote access (StreamClient+Remote.swift). Published on main; the DEBUG harness seeds them.
     /// The Macs this device paired with (SavedMacs), persisted in `SavedMacs.defaultsKey`.
-    @Published var savedMacs: [SavedMac] = []
+    @Published var savedMacs: [SavedMac] = [] {
+        didSet {
+            if let id = session?.macID, savedMac(id) == nil { skydiveVoice.detach() }
+        }
+    }
     /// Custom group names assigned to saved Macs (ConnectionList), persisted in `ConnectionList.groupsKey`.
     @Published var macGroups: [String: String] = [:]
     /// Last-stream preview pictures for saved Macs (ConnectionList), stored in Caches/SillPreviews: those
@@ -472,6 +477,9 @@ final class StreamClient: ObservableObject {
     /// Whether the Mac had sound (`macHasSound`) when a move handed the session over: the panel's Mute
     /// switch stays until the new connection's first kind 16 says (the same Mac). Nil outside a move. Main.
     var soundAcrossMove: Bool?
+    /// The paired Mac’s opt-in Skydive microphone. Never part of a recording.
+    let skydiveVoice = SkydiveVoice()
+
     /// The sound's output: its queue, the playout, the decoder and the engine. The panel's refresh is
     /// this device's screen's, as the viewport reads it (`screenMaximumFPS`: the scene's screen, not
     /// `UIScreen.main`), once, as the client is made on the main thread.
@@ -1111,7 +1119,10 @@ final class StreamClient: ObservableObject {
     /// on main (connect, disconnect, loss, a move's hand-over), so it is locked there.
     var connection: NWConnection? {
         get { link.connection }
-        set { link.connection = newValue }
+        set {
+            if link.connection !== newValue { skydiveVoice.detach() }
+            link.connection = newValue
+        }
     }
     /// Where every message to the Mac goes, in the order sent, also across a move's hand-over from
     /// the direct connection to the network one (SessionLink).
@@ -2918,6 +2929,7 @@ final class StreamClient: ObservableObject {
         // From here `c` is the session's: the old connection's pings and one-second windows stop at
         // their next turn, since each checks that it is still `connection`, and its read loop goes on
         // only until the fence's pong (`deliver`), or stops at once without a fence.
+        skydiveVoice.detach()   // Voice belongs only to the authenticated socket that accepted it.
         let reconnected = sessionDead
         let fenced = kind != .toWifi && !reconnected
         if fenced {
@@ -3305,6 +3317,7 @@ final class StreamClient: ObservableObject {
     private func sessionWaiting(_ c: NWConnection) {
         DispatchQueue.main.async {
             guard self.connected, self.connection === c, !self.pathSignals.waiting else { return }
+            self.skydiveVoice.stop()
             self.pathSignals.waiting = true
             #if DEBUG
             print("path: the session's connection is waiting again: its path is gone")
@@ -3692,6 +3705,7 @@ final class StreamClient: ObservableObject {
     /// meanwhile the stream screen stays, and a second tap does nothing. A Mac from before kind 44 skips
     /// the ask: its picture is the keyframe kept, 300 ms later.
     func disconnect() {
+        skydiveVoice.detach()
         guard freshPictureWait == nil else { return }
         switch freshPictureOnLeaving() {
         case .stored:
@@ -3837,6 +3851,7 @@ final class StreamClient: ObservableObject {
         if let released = link.release(c) { fenceEnded(c, released, why: "the direct connection closed") }
         DispatchQueue.main.async {
             guard self.connection === c else { return }   // stale callback from a connection we already replaced
+            self.skydiveVoice.detach()
             // A Disconnect waiting for its keyframe: the person's leave stands, with no reconnect.
             if self.freshPictureWait != nil { self.finishDisconnect(); return }
             // A move carries the session on (`rescue`), not when this device closed the connection
@@ -4668,6 +4683,14 @@ final class StreamClient: ObservableObject {
     /// Mac has read everything sent there; the network connection brings all the rest.
     private func deliver(_ header: StreamHeader, _ data: Data, from c: NWConnection) {
         if c === connection {
+            if header.kind == .skydiveVoice {
+                guard let packet = SkydivePacket(payload: data) else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.connection === c else { return }
+                    self.skydiveVoice.receive(packet, from: c)
+                }
+                return
+            }
             handle(header, data)
         } else if header.kind == .pong, let released = link.fenceReturned(data, on: c) {
             fenceEnded(c, released, why: "the Mac has read all the direct connection carried")
@@ -4758,6 +4781,12 @@ final class StreamClient: ObservableObject {
                 // A locked Mac's list has no windows: the drawer and the panel say why, the cover over the
                 // stream too (LockedMac).
                 if self.lockWhy != why { self.lockWhy = why }
+                if why == nil, self.connected, !self.sessionDead, self.freshPictureWait == nil,
+                   let from, let id = self.session?.macID, let mac = self.savedMac(id) {
+                    self.skydiveVoice.attach(from, mac: mac)
+                } else {
+                    self.skydiveVoice.detach()
+                }
                 if self.lockView != view { self.lockView = view }
                 self.lockShadeChanged(LockedMac.shade(self.lockShade, list: why, view: view))
                 #if DEBUG
@@ -4925,6 +4954,7 @@ final class StreamClient: ObservableObject {
             let from = connection
             DispatchQueue.main.async {
                 guard self.connection === from else { return }
+                self.skydiveVoice.detach()
                 self.goodbye = goodbye
             }
         case .clipboard:

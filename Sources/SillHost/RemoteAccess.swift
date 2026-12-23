@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Network
 import Security
@@ -74,6 +75,16 @@ package final class RemoteAccess {
     private var window = PairingWindow()
     let trust = TrustBox()
     private var remoteAccess = false
+    package private(set) var tailscaleOnly = false
+    package var tailscaleDetected: Bool { !(reach?.tailscale.isEmpty ?? true) }
+
+    /// Before the listeners start, or from the disconnected Mac's menu.
+    package func setTailscaleOnly(_ on: Bool) -> Bool {
+        guard let server, server.setTailscaleOnly(on) else { return false }
+        tailscaleOnly = on
+        if on, window.isOpen { cancelPairing() }
+        return true
+    }
     private var remotePort = HostConfig.defaultRemotePort
     private var internetAccess = false
     private var requirePairing = true
@@ -368,7 +379,7 @@ package final class RemoteAccess {
     /// home door's alone (no remote door, no addresses in its link), and when it closes unused its
     /// asker goes quiet (AskLimits).
     private func openPairing(requestedBy: String?, byDevice: PairingWindow.DeviceAsk?) {
-        guard let identity else { return }
+        guard !tailscaleOnly, let identity else { return }
         if let w = window.current {
             // The Mac's user opened a window while one a device opened is up: the same code
             // becomes the remote door's too, and its offer goes out again once the addresses are
@@ -556,7 +567,7 @@ package final class RemoteAccess {
     /// the remote door never gets this far with one (it answers `closed` itself). A proof at the
     /// remote door counts only for a window that door runs for.
     private func judge(_ attempt: Door.PairAttempt) -> PairResult {
-        guard let identity else { return PairResult(ok: false, reason: PairResult.closed) }
+        guard !tailscaleOnly, let identity else { return PairResult(ok: false, reason: PairResult.closed) }
         if attempt.request.method == PairRequest.ask {
             guard attempt.door == .home else { return PairResult(ok: false, reason: PairResult.closed) }
             return ask(attempt, identity)
@@ -961,6 +972,7 @@ package final class RemoteAccess {
         let open = window.isOpen, remoteOpen = remoteWindowOpen, on = remoteAccess, internet = internetAccess
         let required = requirePairing
         let names = reach?.serviceNames ?? [:]
+        let tunnels = reach?.tailscale ?? [:]
         trust.update {
             $0.paired = map
             $0.pairingOpen = open
@@ -969,6 +981,7 @@ package final class RemoteAccess {
             $0.internetAccess = internet
             $0.requirePairing = required
             $0.serviceNames = names
+            $0.tailscale = tunnels
         }
     }
 

@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 
 /// Where a connection comes from, told from its addresses and the interface it arrived on, and
@@ -237,5 +238,34 @@ enum IPBytes {
         guard a.count == 16 else { return "" }
         var v6 = in6_addr(); withUnsafeMutableBytes(of: &v6) { $0.copyBytes(from: a) }
         return inet_ntop(AF_INET6, &v6, &buffer, socklen_t(buffer.count)).map { String(cString: $0) } ?? ""
+    }
+}
+
+/// Optional Mac-only route restriction. A private address, a VPN display name, a
+/// userspace relay, or a tunnel alone does not identify Tailscale. Only addresses
+/// macOS attributed to a known Tailscale NetworkExtension count.
+enum TailscalePolicy {
+    typealias Interfaces = [String: Set<[UInt8]>]
+
+    static func provider(_ subtype: String?) -> Bool {
+        switch subtype {
+        case "io.tailscale.ipn.macos", "io.tailscale.ipn.macsys",
+             "io.tailscale.ipn.macos.network-extension", "io.tailscale.ipn.macsys.network-extension": return true
+        default: return false
+        }
+    }
+
+    static func address(_ bytes: [UInt8]) -> Bool {
+        IPBytes.isCarrierShared(bytes) || (bytes.count == 16 && bytes.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0]))
+    }
+
+    static func allows(remoteDoor: Bool, remote: String, local: String?, scope: String?,
+                       interfaces: OriginPolicy.Interfaces, providers: Interfaces) -> Bool {
+        guard remoteDoor, let local, let source = IPBytes.parse(remote), let destination = IPBytes.parse(local),
+              source.count == destination.count, address(source), address(destination),
+              interfaces.owner[source] == nil, let name = interfaces.owner[destination],
+              name.hasPrefix("utun"), interfaces.kind[name] == .tunnel,
+              scope == nil || scope == name, providers[name]?.contains(destination) == true else { return false }
+        return OriginPolicy.classify(remote: remote, localAddress: local, scope: scope, interfaces: interfaces) == .vpn
     }
 }

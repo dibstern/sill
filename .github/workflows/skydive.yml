@@ -1,0 +1,110 @@
+name: Sill Voice for Mac and iPhone
+on:
+  push:
+    branches: [skydive-voice]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sill-voice-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  apple:
+    if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/skydive-voice'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/select-xcode
+        with:
+          version: '27'
+          fallback: 'false'
+      - name: Check framing, host consent, audio routing and conversion
+        run: |
+          Tests/voice/run.sh
+          Tests/voice-host/run.sh
+          Tests/voice-input/run.sh
+          Tests/voice-output/run.sh
+      - name: Build and check the Mac host
+        run: |
+          SILL_SIGN_IDENTITY=- Scripts/make-app.sh
+          codesign --verify --strict --verbose .build/Sill.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' .build/Sill.app/Contents/Info.plist)" = com.dibstern.sillvoice.mac
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SillCommit' .build/Sill.app/Contents/Info.plist)" = "$GITHUB_SHA"
+      - uses: ./.github/actions/select-xcode
+        with:
+          version: '27.1'
+          allow-beta: 'true'
+      - name: Archive for physical iPhones and iPads including Duo
+        run: |
+          archive="$RUNNER_TEMP/Sill.xcarchive"
+          xcodebuild -project iOSClient/Sill.xcodeproj -scheme Sill -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" \
+            -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" archive
+          plist="$archive/Products/Applications/Sill.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.dibstern.sillvoice
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist"
+      - name: Check Sill compatibility and update trust
+        run: |
+          Tests/checks/protocol/run.sh
+          for check in duo hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
+            "Tests/checks/$check/run.sh"
+          done
+          Tests/checks/update-policy/run.sh
+          Tests/checks/update-install/run.sh
+          Tests/checks/test-host/run.sh
+      - name: Package for personal signing
+        run: |
+          out="$RUNNER_TEMP/Sill-Voice"
+          mkdir -p "$out"
+          ditto .build/Sill.app "$out/Sill.app"
+          ditto "$RUNNER_TEMP/Sill.xcarchive" "$out/Sill.xcarchive"
+          cp Scripts/Sign-Voice.command VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
+          echo "$GITHUB_SHA" > "$out/COMMIT"
+          cd "$RUNNER_TEMP"
+          ditto -c -k --keepParent --sequesterRsrc Sill-Voice Sill-Voice-Apple.zip
+          shasum -a 256 Sill-Voice-Apple.zip > Sill-Voice-Apple.zip.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Sill-Voice-Apple
+          path: |
+            ${{ runner.temp }}/Sill-Voice-Apple.zip
+            ${{ runner.temp }}/Sill-Voice-Apple.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  preview:
+    name: Publish the tested personal build
+    needs: apple
+    if: >-
+      github.repository == 'dibstern/sill' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/skydive-voice' && contains(github.event.head_commit.message, '[voice-preview]')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Release this run’s archive and checksum without executing either
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Sill-Voice-Apple
+          sha256sum --check Sill-Voice-Apple.zip.sha256
+          tag="voice-preview-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" Sill-Voice-Apple.zip Sill-Voice-Apple.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Sill Voice • personal preview $GITHUB_RUN_NUMBER" \
+            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Read VOICE.md before use. Personal preview only. Requires hardware verification. Not a notarized or App Store release."

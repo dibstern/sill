@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Security
 
@@ -19,7 +20,7 @@ import Security
 /// What AppUpdater writes is kept small (UpdateAutoPolicy.bounded), so Sill never makes an item that large.
 @MainActor
 final class AutoUpdateStore {
-    static let service = "me.saffer.sill.update"
+    static let service = "com.dibstern.sillvoice.update"
     static let account = "automatic"
 
     let accessGroup: String?

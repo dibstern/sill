@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import AVFAudio
 import Foundation
 import QuartzCore
@@ -249,7 +250,7 @@ final class AudioOutput {
 
     /// The category Picture in Picture needs (`.playback`, mixing with other audio, as every engine sets it),
     /// without making the session active: set once a window's picture can go there, before AVKit's controller
-    /// is made. Main thread: it takes no lock (`SharedSession.prepareCategory`).
+    /// is made. Main thread: it never waits for an activation (`SharedSession.prepareCategory`).
     static func preparePictureInPictureCategory() {
         SharedSession.prepareCategory()
     }
@@ -824,14 +825,55 @@ private final class SoundEngine {
 /// any of them plays on the device or holds it. Deactivating it stops every engine's I/O, running or not
 /// (AVAudioSession.h), so it goes only when the last holder lets go. The lock is held across the session's
 /// calls, so one window's deactivation never lands after another's activation.
-private enum SharedSession {
+enum SharedSession {
     private static let lock = NSLock()
     private static var engines = 0
+    private static var microphone = false   // one explicit voice turn across all scenes
+
+    /// Keep Mac audio and Picture in Picture alive. Never let a second window take the microphone.
+    static func takeMicrophone() throws -> Bool {
+        try lock.withLock {
+            guard !microphone else { return false }
+            let session = AVAudioSession.sharedInstance()
+            do {
+                var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP]
+                // Avoid sending an existing headphone route to the speaker when switching to duplex.
+                if session.currentRoute.outputs.allSatisfy({ $0.portType == .builtInSpeaker }) {
+                    options.insert(.defaultToSpeaker)
+                }
+                try session.setCategory(.playAndRecord, mode: .default, options: options)
+                try session.setActive(true)
+                microphone = true
+                return true
+            } catch {
+                restorePlayback(session)
+                throw error
+            }
+        }
+    }
+
+    static func giveMicrophone() {
+        lock.withLock {
+            guard microphone else { return }
+            microphone = false
+            restorePlayback(AVAudioSession.sharedInstance())
+        }
+    }
+
+    private static func restorePlayback(_ session: AVAudioSession) {
+        if engines == 0 { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        if engines > 0 { try? session.setActive(true) }
+    }
 
     /// Activated (.playback, mixing with other audio) for one more engine, or Picture in Picture's hold.
     static func take() throws {
         try lock.withLock {
             let session = AVAudioSession.sharedInstance()
+            if microphone {
+                engines += 1    // .playAndRecord is already active and also supports playback.
+                return
+            }
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try? session.setPreferredSampleRate(AudioPlayout.rate)
             try? session.setPreferredIOBufferDuration(0.005)
@@ -840,11 +882,11 @@ private enum SharedSession {
         }
     }
 
-    /// The category every holder sets (`take`), set without activating anything: Picture in Picture needs a
-    /// `.playback` session (Apple: "Configuring your app for media playback"). Not under the lock: it is the
-    /// category `take` sets too, so the order of the two does not matter, and the main thread, which calls this,
-    /// must never wait behind another holder's activation.
+    /// Preparing Picture in Picture must neither wait for another engine nor cancel an active mic.
     static func prepareCategory() {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        guard !microphone else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
         } catch {
@@ -856,7 +898,7 @@ private enum SharedSession {
     static func give() {
         lock.withLock {
             engines = max(0, engines - 1)
-            guard engines == 0 else { return }
+            guard engines == 0, !microphone else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }

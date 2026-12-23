@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import SystemConfiguration
 import Darwin
@@ -15,6 +16,7 @@ final class Reachability: @unchecked Sendable {
     struct Snapshot: Equatable, Sendable {
         var services: [AddressList.Service] = []
         var primaryInterface: String?
+        var tailscale: TailscalePolicy.Interfaces = [:]
         var tunnels: [AddressList.Tunnel] = []
         /// Named VPN services the Mac has set up (connected or not).
         var setupVPNs: [String] = []
@@ -107,6 +109,14 @@ final class Reachability: @unchecked Sendable {
             let id = parts[3]
             var s = byID[id] ?? AddressList.Service(id: id, name: name(of: id), interface: ifname, ipv4: [], ipv6: [])
             let addresses = dict["Addresses"] as? [String] ?? []
+            // Use the VPN provider identifier, never the editable display name.
+            if ifname.hasPrefix("utun"),
+               let setup = SCDynamicStoreCopyValue(store, "Setup:/Network/Service/\(id)/Interface" as CFString) as? [String: Any],
+               setup["Type"] as? String == "VPN", TailscalePolicy.provider(setup["SubType"] as? String) {
+                for ip in addresses.compactMap(IPBytes.parse) where TailscalePolicy.address(ip) {
+                    snap.tailscale[ifname, default: []].insert(ip)
+                }
+            }
             if parts[4] == "IPv4" {
                 s.ipv4 += addresses
             } else {

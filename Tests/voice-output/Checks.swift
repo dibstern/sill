@@ -1,0 +1,57 @@
+
+@main
+private enum OutputChecks {
+    static func block(_ value: Int16) -> Data {
+        [Int16](repeating: value.littleEndian, count: 480).withUnsafeBytes { Data($0) }
+    }
+
+    static func read(_ source: VoiceSamples, frames: Int, rate: Double = 48_000) -> [Float] {
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = buffer.frameCapacity
+        let result = source.render(frames, buffer.mutableAudioBufferList, step: 24_000 / rate)
+        precondition(result == noErr && source.ready)
+        let left = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: frames))
+        let right = Array(UnsafeBufferPointer(start: buffer.floatChannelData![1], count: frames))
+        precondition(left == right)
+        return left
+    }
+
+    static func main() {
+        let source = VoiceSamples()
+        precondition(!source.ready)
+        precondition(!source.push(Data(count: 959)) && !source.push(Data(count: 961)))
+        precondition(source.push(block(-16_384)))
+        precondition(read(source, frames: 64).allSatisfy { $0 == 0 })  // not primed yet
+        precondition(source.push(block(16_384)))
+        let crossing = read(source, frames: 960)
+        precondition(crossing[0] == -0.5 && crossing[958] == -0.5 && crossing[959] == 0)
+        let tail = read(source, frames: 1024)
+        precondition(tail[0] == 0.5 && tail[957] == 0.5 && tail[958...].allSatisfy { $0 == 0 })
+
+        for rate in [24_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+            let stream = VoiceSamples()
+            let ramp = (0..<480).map { Int16($0 * 32).littleEndian }.withUnsafeBytes { Data($0) }
+            precondition(stream.push(ramp) && stream.push(ramp))
+            for (index, value) in read(stream, frames: 128, rate: rate).enumerated() {
+                let expected = Double(index) * 24_000 / rate / 1024
+                precondition(abs(Double(value) - expected) < 0.000001)
+            }
+        }
+
+        // A backlog keeps the six newest blocks. AUHAL may provide no storage of its own.
+        let burst = VoiceSamples()
+        for i in 1...7 { precondition(burst.push(block(Int16(i * 4096)))) }
+        let list = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(list.unsafeMutablePointer) }
+        list.unsafeMutablePointer.pointee.mNumberBuffers = 2
+        for i in 0..<2 { list[i] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil) }
+        precondition(burst.render(32, list.unsafeMutablePointer, step: 1) == noErr)
+        for channel in list {
+            precondition(channel.mDataByteSize == 128 && channel.mData?.load(as: Float.self) == 0.25)
+        }
+        list.unsafeMutablePointer.pointee.mNumberBuffers = 1
+        precondition(burst.render(32, list.unsafeMutablePointer, step: 1) == kAudio_ParamError)
+        print("Skydive sample format, stereo, interpolation, queue bounds and silence OK")
+    }
+}

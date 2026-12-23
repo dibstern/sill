@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import AppKit
 import SwiftUI
 import SillHostCore
@@ -9,7 +10,7 @@ import StreamProtocol
 ///     --synthetic                              the Desktop is a test pattern and nothing is
 ///                                              advertised, as with the CLI (test clients connect
 ///                                              to the port in the "Status: Test Pattern Mode" line)
-///     -SillLogFile <path>                      log file instead of ~/Library/Logs/Sill/Sill.log
+///     -SillLogFile <path>                      log file instead of ~/Library/Logs/SillVoice/Sill.log
 ///     -SillSetAfter '<s> key=value[,key=value][; <s> …]'
 ///                                              change settings s seconds after launch, exactly as
 ///                                              a control would (maxFPS, captureScale, bitrate,
@@ -120,7 +121,7 @@ enum DebugHooks {
         }
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-        return library.appendingPathComponent("Logs/Sill/Sill.log")
+        return library.appendingPathComponent("Logs/SillVoice/Sill.log")
     }
 
     /// The timed hooks, which Sill.app itself ignores.
@@ -1061,7 +1062,7 @@ enum DebugHooks {
 extension DebugHooks {
     /// Sill 0.4, found by a check, against a running 0.3.
     static let previewOffer = UpdatePolicy.Offer(version: SillVersion("0.4.0")!, tag: "v0.4.0",
-                                                 url: URL(string: "https://github.com/Saffsanity/sill/releases/tag/v0.4.0")!)
+                                                 url: URL(string: "https://github.com/dibstern/sill/releases/tag/v0.4.0")!)
 
     struct UpdatePaneSample {
         var name: String

@@ -1,8 +1,11 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import AppKit
 import Network
 import ScreenCaptureKit
 import StreamProtocol
+
+extension SkydiveBridge: SkydiveOutput {}
 
 /// Owns the pipeline for the life of the process and points it at whatever source the client
 /// picks. Threading: this class is main-actor; frames flow capture queue → VT thread → network
@@ -465,6 +468,13 @@ package final class StreamCoordinator {
     /// identity, no TXT tag, no kind 18, no remote door, no `away` in kind 16: exactly the host
     /// as before.
     package let remote: RemoteAccess?
+
+    /// This permission is exclusively a Mac menu choice, outside HostSettingsChange.
+    package private(set) var skydive: SkydiveHost?
+    package var canChangeLocalAccess: Bool {
+        skydive != nil && !shuttingDown && lockGate.established && !lockGate.locked
+            && routes.isEmpty && !server.hasSessions
+    }
     /// Each admitted connection's route (home and its origin, or the remote door's), from the server.
     private var routes: [ObjectIdentifier: ClientRoute] = [:]
     /// Connections the Mac no longer serves (StreamServer.closeSessions: a pairing removed, Remote
@@ -739,7 +749,14 @@ package final class StreamCoordinator {
         stage.mayMakeDisplay = { !gate.locked }
         displays.makeGuard = self.displayGuard
         catalog.remembersBuiltIn = displayGuard        // Sill.app's preference alone (#200's defect 10)
-        SessionLock.shared.onChange = { [weak self] in Task { @MainActor in await self?.lockChanged() } }
+        SessionLock.shared.onChange = { [weak self] in
+            let locked = gate.locked
+            Task { @MainActor in
+                // Even a lock followed by a quick unlock ends a voice turn.
+                self?.skydive?.refresh(interrupted: locked)
+                await self?.lockChanged()
+            }
+        }
         // Darken this Mac's screen (rule 8 at the raw unlock, run 9 of PR #400): the witnesses saying unlocked before the
         // gate's settle, for the darkening alone (the devices' view keeps the settle).
         SessionLock.shared.onUnlocking = { [weak self] in Task { @MainActor in self?.darken.unlockingChanged() } }
@@ -877,6 +894,7 @@ package final class StreamCoordinator {
                 if self.showVirtualDesktopTo == id { self.showVirtualDesktopTo = nil }
                 // A chosen size: the picture the devices left allow, and a measure of the encoder that waited for none.
                 self.lookAtVirtualDesktopBudget()
+                self.skydive?.leave(id)
                 self.routes[id] = nil
                 self.lastPairingWanted[id] = nil
                 self.connections[id] = nil
@@ -967,6 +985,25 @@ package final class StreamCoordinator {
         // restrictive of that and the reading when it is handled (LockPolicy.restrictive).
         server.onMessage = { [weak self] message, connection, arrived in
             Task { @MainActor in await self?.handle(message, from: connection, arrived: arrived) }
+        }
+        if !synthetic, !testHooks, appKitLoop, let remote {
+            let voice = SkydiveHost(output: SkydiveBridge())
+            voice.trusted = { [weak self, weak remote] id in
+                guard let self, !self.shuttingDown, !self.revoked.contains(id),
+                      let c = self.connections[id], c.state == .ready,
+                      let route = self.routes[id], route.encrypted, route.pairedName != nil,
+                      let key = route.fingerprint else { return false }
+                return remote?.isPaired(key) == true
+            }
+            voice.unlocked = { gate.established && !gate.locked }
+            voice.send = { [weak self] packet, id in
+                guard let self, let c = self.connections[id] else { return }
+                self.server.send(packet.message, to: c)
+            }
+            server.onSkydive = { [weak voice] packet, connection, open, time in
+                voice?.receive(packet, from: ObjectIdentifier(connection), arrivedUnlocked: open, at: time)
+            }
+            skydive = voice
         }
         // Files go from the network queue straight to their own (FileHub), with the reading as they arrived.
         server.onFileMessage = { [files] message, connection, arrived, done in
@@ -3444,6 +3481,7 @@ package final class StreamCoordinator {
 
     private func markRevoked(_ id: ObjectIdentifier) {
         guard revoked.insert(id).inserted else { return }
+        skydive?.leave(id)
         // Its transfer stops, its partial files deleted (docs/files-plan.md §11).
         files.stop(connection: id, .notPaired, tellPeer: true)
         // A menu choice or fetch of it still waiting for its turn is neither made nor read.
@@ -4437,6 +4475,7 @@ package final class StreamCoordinator {
     /// window back and dies of the signal with no goodbye (`releaseKeysForExit`): its devices notice
     /// by liveness.
     package func shutdownForExit() {
+        skydive?.setEnabled(false)
         privacy.quit()       // nothing locks this Mac from here on (a wait under way says so)
         darken.quit()        // and its screen is lit at once
         files.quit()                 // every transfer stopped, its partial files deleted
@@ -5701,6 +5740,7 @@ package final class StreamCoordinator {
     /// Sill.app's Quit began (applicationShouldTerminate, before an update's install step or a full-screen window
     /// makes it wait): Lock this Mac when the last device leaves locks nothing from here on, as at a signal.
     package func quitBegins() {
+        skydive?.setEnabled(false)
         privacy.quit()
         darken.quit()
     }

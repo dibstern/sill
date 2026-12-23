@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Security
 
@@ -43,7 +44,7 @@ func check(_ desc: String, _ ok: Bool, _ detail: @autoclosure () -> String = "")
 }
 
 typealias F = AppIdentity.Facts
-let sill = "me.saffer.sill.mac"
+let sill = "com.dibstern.sillvoice.mac"
 let build = "/Users/x/sill/.build/arm64-apple-macosx/release"
 func facts(_ id: String?, _ sig: AppIdentity.Signature, _ bundle: String?, _ path: String) -> F {
     F(signingIdentifier: id, signature: sig, bundleIdentifier: bundle, bundlePath: path)
@@ -81,20 +82,20 @@ let cases: [(String, F, Bool)] = [
      facts("other", .adHoc, nil, "/tmp"), false),
     // The bare binary where Sill.app's facts are.
     ("the bare binary in a bundle that says it is Sill (Sill's Info.plist)", facts("SillMenuBar", .adHoc, sill, "/tmp/Sill.bin"), true),
-    ("the bare binary in a .app of another ID (the rule before 2026-10-29)", facts("SillMenuBar", .adHoc, "me.saffer.sill.test", "/tmp/Test.app"), true),
-    ("the bare binary in a bundle of another ID that is not a .app", facts("SillMenuBar", .adHoc, "me.saffer.sill.test", "/tmp/Test.bin"), false),
+    ("the bare binary in a .app of another ID (the rule before 2026-10-29)", facts("SillMenuBar", .adHoc, "com.dibstern.sillvoice.test", "/tmp/Test.app"), true),
+    ("the bare binary in a bundle of another ID that is not a .app", facts("SillMenuBar", .adHoc, "com.dibstern.sillvoice.test", "/tmp/Test.bin"), false),
     ("the bare binary signed with a certificate (a developer's own)", facts("SillMenuBar", .certificate, nil, build), true),
-    ("the bare binary on Intel in a .app (the rule before)", facts(nil, .unsigned, "me.saffer.sill.test", "/tmp/Test.app"), true),
+    ("the bare binary on Intel in a .app (the rule before)", facts(nil, .unsigned, "com.dibstern.sillvoice.test", "/tmp/Test.app"), true),
     ("a signature that could not be read", facts(nil, .unreadable, nil, build), true),
     ("an identifier that could not be read, ad hoc", facts(nil, .adHoc, nil, build), false),
     // In any case.
-    ("Sill's identifier in capitals", facts("ME.SAFFER.SILL.MAC", .adHoc, nil, "/tmp"), true),
-    ("Sill's bundle identifier in mixed case", facts("SillMenuBar", .adHoc, "Me.Saffer.Sill.Mac", "/tmp/Sill.bin"), true),
+    ("Sill's identifier in capitals", facts("COM.DIBSTERN.SILLVOICE.MAC", .adHoc, nil, "/tmp"), true),
+    ("Sill's bundle identifier in mixed case", facts("SillMenuBar", .adHoc, "Com.Dibstern.SillVoice.Mac", "/tmp/Sill.bin"), true),
     ("a .APP folder", facts("SillMenuBar", .adHoc, nil, "/tmp/Sill.APP"), true),
     // Near misses.
-    ("an identifier that only starts with Sill's", facts("me.saffer.sill.mac.helper", .adHoc, nil, build), false),
-    ("an identifier Sill's starts with", facts("me.saffer.sill", .adHoc, nil, build), false),
-    ("a bundle identifier that only starts with Sill's", facts("SillMenuBar", .adHoc, "me.saffer.sill.mac2", "/tmp/Sill.bin"), false),
+    ("an identifier that only starts with Sill's", facts("com.dibstern.sillvoice.mac.helper", .adHoc, nil, build), false),
+    ("an identifier Sill's starts with", facts("com.dibstern.sillvoice", .adHoc, nil, build), false),
+    ("a bundle identifier that only starts with Sill's", facts("SillMenuBar", .adHoc, "com.dibstern.sillvoice.mac2", "/tmp/Sill.bin"), false),
     ("an empty bundle identifier", facts("SillMenuBar", .adHoc, "", "/tmp/Sill.bin"), false),
     ("a folder named app", facts("SillMenuBar", .adHoc, nil, "/tmp/app"), false),
     ("a .apps folder", facts("SillMenuBar", .adHoc, nil, "/tmp/x.apps"), false),
@@ -106,9 +107,9 @@ for (desc, f, want) in cases {
 
 // Every combination of the facts against an oracle written apart from the rule: a test host is
 // unsigned or ad hoc, signed under another identifier, in no bundle that says Sill, not in a .app.
-let identifiers: [String?] = [nil, "", "SillMenuBar", sill, "ME.saffer.SILL.mac", "me.saffer.sill.mac.helper", "other"]
+let identifiers: [String?] = [nil, "", "SillMenuBar", sill, "COM.dibstern.SILLVOICE.mac", "com.dibstern.sillvoice.mac.helper", "other"]
 let signatures: [AppIdentity.Signature] = [.unsigned, .adHoc, .certificate, .unreadable]
-let bundles: [String?] = [nil, "", sill, "Me.Saffer.Sill.Mac", "me.saffer.sill.test", "me.saffer.sill.mac2"]
+let bundles: [String?] = [nil, "", sill, "Com.Dibstern.SillVoice.Mac", "com.dibstern.sillvoice.test", "com.dibstern.sillvoice.mac2"]
 let paths = [build, "/Applications/Sill.app", "/tmp/Sill.APP", "/tmp/Sill.bin", "/tmp/Sill", "/tmp/x.apps", "/tmp/app", "/"]
 func oracleTestHost(_ f: F) -> Bool {
     let signedAsSill = f.signingIdentifier.map { $0.caseInsensitiveCompare(sill) == .orderedSame } ?? false
@@ -151,15 +152,15 @@ check("store: the bare binary with --synthetic still takes the test directory",
 func note(_ f: F) -> String? { AppIdentity.note(f) }
 check("note: none for Sill.app in its .app", note(facts(sill, .certificate, sill, "/Applications/Sill.app")) == nil)
 check("note: none for the bare binary", note(facts("SillMenuBar", .adHoc, nil, build)) == nil)
-check("note: none for the bare binary in a .app of another ID (as before)", note(facts("SillMenuBar", .adHoc, "me.saffer.sill.test", "/tmp/Test.app")) == nil)
+check("note: none for the bare binary in a .app of another ID (as before)", note(facts("SillMenuBar", .adHoc, "com.dibstern.sillvoice.test", "/tmp/Test.app")) == nil)
 check("note: none for a .APP folder", note(facts(sill, .certificate, sill, "/tmp/Sill.APP")) == nil)
 check("note: the scan's copy",
       note(facts(sill, .certificate, sill, "/Users/x/x/Sill.bin"))
-        == "Running from /Users/x/x/Sill.bin, which is not a .app, as Sill.app itself (signed me.saffer.sill.mac): it takes no test hook.",
+        == "Running from /Users/x/x/Sill.bin, which is not a .app, as Sill.app itself (signed com.dibstern.sillvoice.mac): it takes no test hook.",
       note(facts(sill, .certificate, sill, "/Users/x/x/Sill.bin")) ?? "nil")
 check("note: a link to Sill.app's executable",
       note(facts(sill, .certificate, nil, "/tmp/x"))
-        == "Running from /tmp/x, which is not a .app, as Sill.app itself (signed me.saffer.sill.mac): it takes no test hook.")
+        == "Running from /tmp/x, which is not a .app, as Sill.app itself (signed com.dibstern.sillvoice.mac): it takes no test hook.")
 check("note: a certificate alone",
       note(facts("SillMenuBar", .certificate, nil, build))
         == "Running from \(build), which is not a .app, as Sill.app itself (signed with a certificate): it takes no test hook.")
@@ -167,8 +168,8 @@ check("note: an unreadable signature",
       note(facts(nil, .unreadable, nil, build))
         == "Running from \(build), which is not a .app, as Sill.app itself (its signature could not be read): it takes no test hook.")
 check("note: a bundle that says Sill alone",
-      note(facts("SillMenuBar", .adHoc, "Me.Saffer.Sill.Mac", "/tmp/Sill.bin"))
-        == "Running from /tmp/Sill.bin, which is not a .app, as Sill.app itself (its bundle says Me.Saffer.Sill.Mac): it takes no test hook.")
+      note(facts("SillMenuBar", .adHoc, "Com.Dibstern.SillVoice.Mac", "/tmp/Sill.bin"))
+        == "Running from /tmp/Sill.bin, which is not a .app, as Sill.app itself (its bundle says Com.Dibstern.SillVoice.Mac): it takes no test hook.")
 for (desc, f, want) in cases {
     let n = note(f)
     let folderSaysApp = URL(fileURLWithPath: f.bundlePath).pathExtension.lowercased() == "app"
@@ -267,9 +268,9 @@ let sillBin = bundle(path("Sill.bin"), id: sill)
 expect("a Sill.bin bundle that says it is Sill: Sill.app by its bundle identifier, whatever the folder's name", sillBin,
        signature: "adHoc", bundle: sill, pathSuffix: "/Sill.bin", verdict: "sill")
 // The same with another bundle identifier: the reader does not say yes to any bundle.
-let otherBin = bundle(path("Other.bin"), id: "me.saffer.sill.test-host")
+let otherBin = bundle(path("Other.bin"), id: "com.dibstern.sillvoice.test-host")
 expect("a bundle of another identifier, not a .app: a test host", otherBin,
-       signature: "adHoc", bundle: "me.saffer.sill.test-host", pathSuffix: "/Other.bin", verdict: "test")
+       signature: "adHoc", bundle: "com.dibstern.sillvoice.test-host", pathSuffix: "/Other.bin", verdict: "test")
 // A bundle signed as a whole, as make-app.sh signs Sill.app (ad hoc here), then its executable started
 // from outside it: through a hard link and a symlink Foundation finds no bundle, the signature stands.
 let signedExe = bundle(path("Signed.bin"), id: sill)
@@ -288,7 +289,7 @@ if codesign(["-s", "-", "-f", path("Signed.bin")]) {
 }
 // Replaced on disk once started: the identifier is the kernel's, read from the running code.
 copy(me, path("swap")); copy(me, path("swap-other"))
-if codesign(["-s", "-", "-f", "-i", sill, path("swap")]), codesign(["-s", "-", "-f", "-i", "me.saffer.sill.test-other", path("swap-other")]) {
+if codesign(["-s", "-", "-f", "-i", sill, path("swap")]), codesign(["-s", "-", "-f", "-i", "com.dibstern.sillvoice.test-other", path("swap-other")]) {
     let s = start(path("swap"), ["--facts-wait"])
     let p = Process()
     p.executableURL = URL(fileURLWithPath: s.tool); p.arguments = s.args
@@ -311,7 +312,7 @@ if codesign(["-s", "-", "-f", "-i", sill, path("swap")]), codesign(["-s", "-", "
         check("reader: replaced on disk after it started, it still reads Sill's identifier (the kernel's) and is Sill.app",
               fields.count == 5 && fields[0] == sill && fields[4] == "sill", line.isEmpty ? String(decoding: got, as: UTF8.self) : line)
         let now = run("/usr/bin/codesign", ["-dv", path("swap")]).out
-        check("reader: the file on disk is now the other one", now.contains("Identifier=me.saffer.sill.test-other"), now)
+        check("reader: the file on disk is now the other one", now.contains("Identifier=com.dibstern.sillvoice.test-other"), now)
     } catch { print("FAIL: swap: \(error)"); failures += 1 }
 }
 

@@ -1,4 +1,5 @@
 #!/bin/bash
+# Modified for the independent Sill Voice fork. See NOTICE.
 # Signs a published release for Update Now (docs/one-click-update-plan.md §4.8; docs/release-checklist.md,
 # part 1 §7 and part 2). Run on Noah's Mac, in Terminal.app, never in CI: the update key never leaves this
 # Mac's keychain (or the file given), and GitHub never holds it.
@@ -58,18 +59,18 @@
 # of Noah's account here, who also controls signed.txt, this script and the LaunchAgent.
 #
 # Options: --zip PATH, --run ID, --key-file PATH (a key in a file of mode 0600 instead of the login keychain:
-# no in-person prompt, for tests and the rehearsal), --repo OWNER/NAME (default Saffsanity/sill), --source DIR
+# no in-person prompt, for tests and the rehearsal), --repo OWNER/NAME (default dibstern/sill), --source DIR
 # (the checkout whose tag is read and whose files the signer is built from; by default this script's own),
 # --yes (no question before building the signer or the upload; the updater's changes are asked about anyway),
 # --replace (a manifest is already there), --notify (with --audit). SILL_SIGNER_DIR (TEST ONLY, with
-# --key-file, or --audit) puts the signer elsewhere than ~/Library/Application Support/Sill Update Signer;
+# --key-file, or --audit) puts the signer elsewhere than ~/Library/Application Support/Sill Voice Update Signer;
 # SILL_SIGN_TEST_BUILT_FROM (TEST ONLY, with SILL_SIGNER_DIR and the tests' key alone, UpdateManifest.testKeySeed,
 # which no Sill trusts: never a real key restored to a file, N10 m) stands for the commit the app names (the
 # genuine v0.6.1 the test signs predates SillCommit), and is compared with the tag's commit as the app's own would be.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-repo="Saffsanity/sill" tag="" keyfile="" yes=0 replace=0 mode="sign" zip="" run_id="" source="$root" notify=0
+repo="dibstern/sill" tag="" keyfile="" yes=0 replace=0 mode="sign" zip="" run_id="" source="$root" notify=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --install-signer) mode="install-signer" ;;
@@ -108,8 +109,8 @@ on_exit() {
     fi
 }
 trap on_exit EXIT
-pinned='anchor apple generic and identifier "me.saffer.sill.mac" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "9B2KKVM937"'
-signer_dir="${SILL_SIGNER_DIR:-$HOME/Library/Application Support/Sill Update Signer}"
+pinned='anchor apple generic and identifier "com.dibstern.sillvoice.mac" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "VOICE_TEAM"'
+signer_dir="${SILL_SIGNER_DIR:-$HOME/Library/Application Support/Sill Voice Update Signer}"
 signer="$signer_dir/update-manifest"
 anchors_file="$signer_dir/trust.txt"
 record="$signer_dir/signed.txt"
@@ -188,7 +189,7 @@ if [ "$mode" = install-signer ]; then
     rm -f "$signer.new"
     swiftc -O "$src"/*.swift -o "$signer.new" > "$src/build.log" 2>&1 || { cat "$src/build.log" >&2; rm -f "$signer.new"; die "the signer did not compile"; }
     # The hardened runtime: no DYLD_INSERT_LIBRARIES, no debugger, for the binary the key trusts (F1).
-    codesign -s - -f -o runtime -i me.saffer.sill.update-signer "$signer.new" 2>/dev/null || { rm -f "$signer.new"; die "couldn't sign the signer with the hardened runtime"; }
+    codesign -s - -f -o runtime -i com.dibstern.sillvoice.update-signer "$signer.new" 2>/dev/null || { rm -f "$signer.new"; die "couldn't sign the signer with the hardened runtime"; }
     # The whole output read first: `grep -q` stops reading at its match, and under pipefail codesign's SIGPIPE
     # would then fail the pipe however the flags read.
     flags="$(codesign -dv "$signer.new" 2>&1 || true)"
@@ -457,7 +458,7 @@ codesign --verify --strict --deep --verbose=2 -R "=$pinned and notarized" "$app"
 xcrun stapler validate "$app" >/dev/null || die "the app has no valid stapled ticket"
 assessment="$(spctl -a -t exec -vv "$app" 2>&1 || true)"
 grep -q "source=Notarized Developer ID" <<< "$assessment" || die "spctl does not say Notarized Developer ID"
-[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "me.saffer.sill.mac" ] || die "not me.saffer.sill.mac"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "com.dibstern.sillvoice.mac" ] || die "not com.dibstern.sillvoice.mac"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$version" ] || die "the app's version is not $version"
 build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
 

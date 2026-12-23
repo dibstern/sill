@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 
 /// Wire format shared by the Mac host and the iOS client.
@@ -127,7 +128,7 @@ public enum StreamMessageKind: UInt8 {
     //             43's `AudioFormat` and `AudioPackets`), type 3 its end
     //   51–59     free
     //   60, 61    pull request #195's relay (`relayInvite`, `relayJoin`)
-    //   62–249    free
+    //   62–191, 193–249    free
     //   250–254   never a kind: kept for the checks' mutants to renumber kinds onto (docs/audio-plan.md §3.1)
     // Files and photos (Files.swift, docs/files-plan.md), after 48, which the allocation of 2026-11-18 gives
     // the microphone (45 the pen, 46 the camera, 50 #175's cursor kind). Older readers map it to `.unknown`
@@ -135,6 +136,8 @@ public enum StreamMessageKind: UInt8 {
     case fileTransfer = 49   // both ways: JSON FileTransfer — a transfer's offer, answer, acknowledgements, each
                              // file's SHA-256, its result, a cancel, and a device's pick of the Mac's files; only
                              // where kind 34 may go (FilePolicy)
+    // Fork-local, not upstream's reserved microphone kind 48. See SkydivePacket.
+    case skydiveVoice = 192
     case unknown = 255       // never sent: what parseHeader yields for a kind this build does not know
 }
 
@@ -168,12 +171,14 @@ public struct StreamMessage {
     /// `maxClientPayload` (#300's D10: 12 MiB was allowed to every connection, one that never subscribed
     /// and a locked Mac's too).
     public static func maxClientPayload(for kind: StreamMessageKind, clipboardImages: Bool) -> Int {
-        kind == .clipboard && clipboardImages ? maxClipboardPayload : maxClientPayload
+        if kind == .skydiveVoice { return SkydivePacket.maxPayload }
+        return kind == .clipboard && clipboardImages ? maxClipboardPayload : maxClientPayload
     }
 
     /// What a device takes from a host in one message of `kind`.
     public static func maxHostPayload(for kind: StreamMessageKind) -> Int {
         switch kind {
+        case .skydiveVoice: return SkydivePacket.controlSize
         case .frame: return maxFramePayload
         case .clipboard: return maxClipboardPayload
         default: return maxOtherHostPayload
@@ -267,5 +272,62 @@ extension Data {
             copyBytes(to: dst, from: start..<(start + MemoryLayout<T>.size))
         }
         return T(bigEndian: v)
+    }
+}
+
+/// Optional Sill Voice extension, on the existing ordered, authenticated session only.
+/// The host returns status only. PCM is mono, 20 ms of signed Int16 little-endian audio.
+/// A versioned prefix keeps unrelated messages from being interpreted as voice controls.
+public enum SkydivePacket: Equatable, Sendable {
+    case probe, ready, disabled, start, listening, stop, idle, failed, busy
+    case pcm(Data)
+
+    public static let sampleRate = 24_000
+    public static let byteCount = sampleRate / 50 * 2
+    private static let prefix: [UInt8] = [0x53, 0x56, 1]
+    static let controlSize = prefix.count + 1
+    static let maxPayload = controlSize + byteCount
+
+    private enum Code: UInt8 {
+        case probe = 1, ready = 2, disabled = 3, start = 4, listening = 5
+        case stop = 6, idle = 7, failed = 8, busy = 9, pcm = 10
+    }
+
+    public init?(payload: Data) {
+        guard payload.count >= Self.controlSize, payload.starts(with: Self.prefix),
+              let code = Code(rawValue: payload[payload.startIndex + Self.prefix.count]),
+              payload.count == (code == .pcm ? Self.maxPayload : Self.controlSize) else { return nil }
+        switch code {
+        case .probe: self = .probe
+        case .ready: self = .ready
+        case .disabled: self = .disabled
+        case .start: self = .start
+        case .listening: self = .listening
+        case .stop: self = .stop
+        case .idle: self = .idle
+        case .failed: self = .failed
+        case .busy: self = .busy
+        case .pcm: self = .pcm(Data(payload.dropFirst(Self.controlSize)))
+        }
+    }
+
+    public var message: StreamMessage {
+        let code: Code
+        switch self {
+        case .probe: code = .probe
+        case .ready: code = .ready
+        case .disabled: code = .disabled
+        case .start: code = .start
+        case .listening: code = .listening
+        case .stop: code = .stop
+        case .idle: code = .idle
+        case .failed: code = .failed
+        case .busy: code = .busy
+        case .pcm: code = .pcm
+        }
+        var data = Data(Self.prefix)
+        data.append(code.rawValue)
+        if case .pcm(let samples) = self { data.append(samples) }
+        return StreamMessage(kind: .skydiveVoice, timestamp: 0, isKeyframe: false, payload: data)
     }
 }

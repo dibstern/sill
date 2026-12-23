@@ -1,3 +1,4 @@
+# Modified for the independent Sill Voice fork. See NOTICE.
 """Update Now's mutants (docs/one-click-update-plan.md §11, G1): each changes one of the app's update files
 in one place, in a copy of Sources/SillMenuBar; build.sh compiles the check from the copy and the check
 reads the copy's sources, and it must fail. usage: mutants.py WORKTREE [NAME…] (only the mutants named)"""
@@ -94,9 +95,9 @@ MUTANTS = [
     ("http to the asset host", POL, "redirectOrigins: [\"https://release-assets.githubusercontent.com\",", "redirectOrigins: [\"http://release-assets.githubusercontent.com\","),
     ("github.com as a redirect target", POL, "\"https://objects.githubusercontent.com\"],", "\"https://objects.githubusercontent.com\", \"https://github.com\"],"),
     # The trust.
-    ("no team in the requirement", POL, " and certificate leaf[subject.OU] = \\\"9B2KKVM937\\\"\"", "\""),
+    ("no team in the requirement", POL, " and certificate leaf[subject.OU] = \\\"VOICE_TEAM\\\"\"", "\""),
     ("notarization not asked", POL, "signer: UpdateInstallPolicy.pinnedRequirement, notarized: true,", "signer: UpdateInstallPolicy.pinnedRequirement, notarized: false,"),
-    ("no stapled ticket asked", POL, "teamID: \"9B2KKVM937\", stapledTicket: true,", "teamID: \"9B2KKVM937\", stapledTicket: false,"),
+    ("no stapled ticket asked", POL, "teamID: \"VOICE_TEAM\", stapledTicket: true,", "teamID: \"VOICE_TEAM\", stapledTicket: false,"),
     ("the running requirement not asked", POL, "        runningRequirement: true,\n", "        runningRequirement: false,\n"),
     ("notarization ignored", POL, "if trust.notarized, !f.notarized { return .failure(.notNotarized) }", ""),
     ("any team", POL, "guard f.identifier == trust.identifier, trust.teamID == nil || f.teamID == trust.teamID else", "guard f.identifier == trust.identifier else"),

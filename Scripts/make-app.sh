@@ -1,11 +1,12 @@
 #!/bin/bash
+# Modified for the independent Sill Voice fork. See NOTICE.
 # Builds Sill.app, the menu bar Mac host, from this SwiftPM package.
 #
 #   Scripts/make-app.sh                    .build/Sill.app, signed with your Apple Development identity
 #   SILL_UNIVERSAL=1 Scripts/make-app.sh   …for Apple silicon and Intel Macs (arm64 and x86_64; #62)
 #   Scripts/make-app.sh --install          …then replace /Applications/Sill.app (a running copy quits first)
 #   Scripts/make-app.sh --install --open   …and launch it: Noah's one command after any change
-#   SILL_SIGN_IDENTITY='Developer ID Application: … (9B2KKVM937)' Scripts/make-app.sh --release
+#   SILL_SIGN_IDENTITY='Developer ID Application: … (VOICE_TEAM)' Scripts/make-app.sh --release
 #                                          (M6; refused unless HEAD carries the tag v‹version› and
 #                                          the signature is Developer ID; Scripts/release.sh --dry-run
 #                                          sets SILL_RELEASE_DRY_RUN=1, which only warns about the tag)
@@ -39,7 +40,7 @@ done
 # so only after the upload. The default identity is Apple Development, so without
 # SILL_SIGN_IDENTITY stop now, before building; the signature itself is checked after signing.
 if [ "$release" = 1 ] && [ -z "${SILL_SIGN_IDENTITY:-}" ]; then
-    echo "error: --release needs SILL_SIGN_IDENTITY='Developer ID Application: … (9B2KKVM937)'" >&2
+    echo "error: --release needs SILL_SIGN_IDENTITY='Developer ID Application: … (VOICE_TEAM)'" >&2
     exit 2
 fi
 # A release is built only from the commit its tag names: the tag is "v" + Packaging/Info.plist's
@@ -179,9 +180,9 @@ if [ "$release" = 1 ]; then
     # and said in the log so the softer keychain is never a silent surprise.
     #
     # SillRelease.entitlements holds exactly three profile-restricted entitlements —
-    # com.apple.application-identifier 9B2KKVM937.me.saffer.sill.mac,
-    # com.apple.developer.team-identifier 9B2KKVM937 and keychain-access-groups
-    # [9B2KKVM937.me.saffer.sill.mac] — and NO XML comments: codesign feeds it to AMFI's entitlement
+    # com.apple.application-identifier VOICE_TEAM.com.dibstern.sillvoice.mac,
+    # com.apple.developer.team-identifier VOICE_TEAM and keychain-access-groups
+    # [VOICE_TEAM.com.dibstern.sillvoice.mac] — and NO XML comments: codesign feeds it to AMFI's entitlement
     # parser (AMFIUnserializeXML), which rejects a comment with "syntax error", so a commented file
     # fails the sign. The application identifier goes under the macOS key: a Mac profile grants
     # com.apple.application-identifier, never iOS's application-identifier, and an app signed with
@@ -198,7 +199,7 @@ if [ "$release" = 1 ]; then
         # here instead, so a build it would kill is never written: every entitlement the app is
         # signed with is one the profile grants (the same value, or for each element of a list such
         # as the keychain groups the same name or a pattern that covers it: a Developer ID profile
-        # grants "9B2KKVM937.*"), the certificate that signs it is one the profile lists, and the
+        # grants "VOICE_TEAM.*"), the certificate that signs it is one the profile lists, and the
         # profile has not expired. Each refusal takes the stage with it.
         prof_dir="$(mktemp -d)"; trap 'rm -rf "$prof_dir"' EXIT
         refuse_profile() {
@@ -315,8 +316,12 @@ if [ "$release" = 1 ]; then
         keychain_note="login keychain (no provisioning profile at '$profile'; to harden the identity keychain, mint one — docs/release-checklist.md)"
     fi
 else
-    # get-task-allow lets lldb and Xcode's Attach to Process attach to the hardened app.
-    codesign --force --options runtime --timestamp=none --entitlements Packaging/SillDebug.entitlements --sign "$identity" "$stage"
+    # Keep executable debugging out of personal builds. Opt in locally for lldb only.
+    if [ "${SILL_DEBUGGABLE:-0}" = 1 ]; then
+        codesign --force --options runtime --timestamp=none --entitlements Packaging/SillDebug.entitlements --sign "$identity" "$stage"
+    else
+        codesign --force --options runtime --timestamp=none --sign "$identity" "$stage"
+    fi
     keychain_note="login keychain (a development build has no keychain-access-groups entitlement)"
 fi
 codesign --verify --strict "$stage"
@@ -335,7 +340,7 @@ echo "Built $app, version $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVers
 echo "  identity keychain: ${keychain_note:-login keychain}"
 codesign -d -r- "$app" 2>&1 | sed -n 's/^# *designated => /  designated requirement: /p; s/^designated => /  designated requirement: /p'
 
-dest="${SILL_INSTALL_DIR:-/Applications}/Sill.app"
+dest="${SILL_INSTALL_DIR:-/Applications/Sill Voice}/Sill.app"
 if [ "$install" = 1 ]; then
     # An iPad build of the iOS client installed on this Mac would also be a Sill.app: never replace
     # anything that is not this app.
@@ -346,12 +351,11 @@ if [ "$install" = 1 ]; then
             exit 1
         fi
     fi
-    # Quit a running Sill.app first. SIGTERM goes through HostShutdown, which puts a staged window
-    # back. The pattern matches Mac bundles only: the iOS Simulator's Sill.app is flat, and
-    # `pkill -x Sill` would kill it too.
-    if pgrep -f 'Sill\.app/Contents/MacOS/Sill' >/dev/null; then
-        pkill -TERM -f 'Sill\.app/Contents/MacOS/Sill' || true
-        for _ in $(seq 1 50); do pgrep -f 'Sill\.app/Contents/MacOS/Sill' >/dev/null || break; sleep 0.1; done
+    mkdir -p "$(dirname "$dest")"
+    # Do not signal another Sill installation or a running upstream copy.
+    if /usr/sbin/lsof -t "$dest/Contents/MacOS/Sill" >/dev/null 2>&1; then
+        echo "Quit the running copy of Sill Voice and run this command again." >&2
+        exit 1
     fi
     rm -rf "$dest"
     ditto "$app" "$dest"

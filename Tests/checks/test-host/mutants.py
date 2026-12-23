@@ -1,3 +1,4 @@
+# Modified for the independent Sill Voice fork. See NOTICE.
 """Mutants of AppIdentity.swift (the security scan's finding 1): each changes it in one place (a
 witness of the rule dropped or loosened, the rule before the fix, the note, the reader), is compiled
 with the check by build.sh and must make it fail. usage: mutants.py WORKTREE"""
@@ -11,7 +12,7 @@ FOLDER = "return (f.bundlePath as NSString).pathExtension.lowercased() == \"app\
 NOTE = "guard isSillApp(f), (f.bundlePath as NSString).pathExtension.lowercased() != \"app\" else { return nil }"
 MUTANTS = [
     # The rule.
-    ("Sill's identifier mistyped", "static let sill = \"me.saffer.sill.mac\"", "static let sill = \"me.saffer.sill.app\""),
+    ("Sill's identifier mistyped", "static let sill = \"com.dibstern.sillvoice.mac\"", "static let sill = \"com.dibstern.sillvoice.app\""),
     ("the rule before the fix: the folder's extension alone",
      "        " + SIGNED + "\n        switch f.signature {",
      "        return (f.bundlePath as NSString).pathExtension == \"app\"\n        switch f.signature {"),

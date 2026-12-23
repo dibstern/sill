@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import Network
 import StreamProtocol
@@ -185,7 +186,9 @@ final class Door {
 
     /// On `queue`, in the TLS handshake: trust is the pin and the protocol, nothing else.
     private func verify(_ fp: Data?, _ alpn: String?) -> Bool {
-        DoorPolicy.trusts(kind, alpn: alpn, trustFor(fp, trust.snapshot))
+        guard let server else { return false }
+        if server.tailscaleOnly, kind != .remote || alpn != RemoteTLS.sessionALPN { return false }
+        return DoorPolicy.trusts(kind, alpn: alpn, trustFor(fp, trust.snapshot))
     }
 
     private func sourceText(_ c: NWConnection) -> String {
@@ -196,7 +199,7 @@ final class Door {
     /// On `queue`: a new connection from the listener. `peerToPeer`: that listener included
     /// peer-to-peer Wi-Fi (the home door with Direct Wireless on; never the remote door).
     func accept(_ c: NWConnection, peerToPeer: Bool = false) {
-        guard let server else { c.cancel(); return }
+        guard let server, server.routeAllowed(c, remoteDoor: kind == .remote) else { c.cancel(); return }
         let now = Self.clock()
         let source = sourceText(c)
         // The places' rules know a source by its address and its group (an IPv6 address's /64).
@@ -288,6 +291,7 @@ final class Door {
     /// `closeSessions` runs; after it, it is refused. False when refused, or no longer pending.
     private func checkOrigin(_ id: ObjectIdentifier, _ c: NWConnection) -> Bool {
         guard var p = pending[id], let server else { return false }
+        guard server.routeAllowed(c, remoteDoor: kind == .remote) else { c.cancel(); return false }
         if p.origin == nil {
             let (origin, interface) = server.arrival(of: c, remoteDoor: kind == .remote)
             p.origin = origin
@@ -312,6 +316,7 @@ final class Door {
             guard let fp else { refuse(id, "unpaired"); c.cancel(); return }
             admitSession(id, c, fp, t)
         case .pairing:
+            guard !server.tailscaleOnly else { c.cancel(); return }
             guard let fp else { refuse(id, "unpaired"); c.cancel(); return }
             armDeadline(id, now: Self.clock())       // now the kind 19's: 4 s
             readPairRequest(id, c, fp)
@@ -347,6 +352,7 @@ final class Door {
         let cable = kind == .home ? cableDevice(of: c).flatMap { $0.serial }.map(CableLink.deviceID) : nil
         server.gate(c) { [weak self] hello in
             guard let self, let server = self.server else { c.cancel(); return }
+            guard server.routeAllowed(c, remoteDoor: self.kind == .remote) else { c.cancel(); return }
             var snapshot = t
             if let hello {
                 // Held by the gate: judged again as it is now.

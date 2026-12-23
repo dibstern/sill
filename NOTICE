@@ -1,0 +1,11 @@
+Sill Voice is an independent modification of Sill by Noah Saffer and contributors.
+Upstream source is available at https://github.com/Saffsanity/sill
+Base revision 0c776bc5ebfeff93aef9ab7c629a204ae211cda4. Licensed under Apache 2.0.
+
+Modified in December 2026 for the dibstern/sill fork. Changes include native
+Skydive microphone transport, controls, Tailscale route restrictions, build
+scripts, test coverage, update trust and independent signing identifiers,
+including the identifiers in Packaging/SillRelease.entitlements.
+
+The upstream developer does not publish or support this fork. The existing
+icons and working name are for personal testing pending final branding.

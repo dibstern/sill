@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import StreamProtocol
 
@@ -58,7 +59,7 @@ enum UpdateInstallPolicy {
     /// Security's language reads best: Apple's anchor, the Developer ID intermediate
     /// (1.2.840.113635.100.6.2.6), a Developer ID Application leaf (1.2.840.113635.100.6.1.13), the
     /// team, the identifier.
-    static let pinnedRequirement = "anchor apple generic and identifier \"me.saffer.sill.mac\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"9B2KKVM937\""
+    static let pinnedRequirement = "anchor apple generic and identifier \"com.dibstern.sillvoice.mac\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"VOICE_TEAM\""
 
     // MARK: Endpoints
 
@@ -785,9 +786,9 @@ enum UpdateInstallPolicy {
         case .didNotStart(_, let putBack):
             return putBack ? "Sill \(offered) didn’t start, so \(have) is back." : lost(running: running, keptAt: keptAt)
         case .noWholeSillLeft:
-            return "An update of Sill didn’t finish: the new version didn’t start the first time, and Sill’s watcher couldn’t leave a whole copy of Sill in its place. If this copy misbehaves, download Sill again from getsill.app."
+            return "An update of Sill didn’t finish: the new version didn’t start the first time, and Sill’s watcher couldn’t leave a whole copy of Sill in its place. If this copy misbehaves, download Sill again from github.com/dibstern/sill/releases."
         case .keptUnstarted:
-            return "Sill \(running) didn’t start the first time, and the copy it replaced failed its last check, so Sill \(running) stayed. If it misbehaves, download Sill again from getsill.app."
+            return "Sill \(running) didn’t start the first time, and the copy it replaced failed its last check, so Sill \(running) stayed. If it misbehaves, download Sill again from github.com/dibstern/sill/releases."
         case .stopped: return "Sill’s developer stopped Sill \(offered) with a stop signed with Sill’s update key, so it isn’t installed. \(unchanged)"
         case .stopUnreadable: return couldNot("the release carries a stop that isn’t signed with Sill’s update key")
         case .notAutomatic(let why): return "Sill didn’t install \(offered) by itself: \(why). Update Now still can."
@@ -811,7 +812,7 @@ enum UpdateInstallPolicy {
     /// whole, any more) the download.
     private static func lost(running: SillVersion, keptAt: String?) -> String {
         guard let keptAt else {
-            return "Sill couldn’t put \(running) back in place. Download Sill again from getsill.app and put it in your Applications folder."
+            return "Sill couldn’t put \(running) back in place. Download Sill again from github.com/dibstern/sill/releases and put it in your Applications folder."
         }
         return "Sill couldn’t put \(running) back in place. It is at \(keptAt): quit Sill and move it to your Applications folder soon, as macOS empties that folder after a few days."
     }
@@ -1233,11 +1234,11 @@ extension UpdateInstallPolicy.Trust {
     /// The only Trust Sill.app uses.
     static let release = UpdateInstallPolicy.Trust(
         signer: UpdateInstallPolicy.pinnedRequirement, notarized: true, bundleName: "Sill.app", executable: "Sill",
-        identifier: "me.saffer.sill.mac", teamID: "9B2KKVM937", stapledTicket: true, hardenedRuntime: true,
+        identifier: "com.dibstern.sillvoice.mac", teamID: "VOICE_TEAM", stapledTicket: true, hardenedRuntime: true,
         runningRequirement: true,
-        entitlements: [.string(key: "com.apple.application-identifier", value: "9B2KKVM937.me.saffer.sill.mac"),
-                       .string(key: "com.apple.developer.team-identifier", value: "9B2KKVM937"),
-                       .arrayContaining(key: "keychain-access-groups", value: "9B2KKVM937.me.saffer.sill.mac")],
+        entitlements: [.string(key: "com.apple.application-identifier", value: "VOICE_TEAM.com.dibstern.sillvoice.mac"),
+                       .string(key: "com.apple.developer.team-identifier", value: "VOICE_TEAM"),
+                       .arrayContaining(key: "keychain-access-groups", value: "VOICE_TEAM.com.dibstern.sillvoice.mac")],
         // A key in both lists is trusted for neither (plan §16.2: the nightly key is never the update key; the third
         // security pass's N10 a: the code refuses it, not only the check), and the tests' key, which anyone can make,
         // for nothing.
@@ -1249,19 +1250,19 @@ extension UpdateInstallPolicy.Endpoints {
     /// The nightly channel's (plan §16): the pre-release `nightly`, its newest build under fixed names beside the
     /// dated files (`Sill-nightly.zip` and its manifest, signed with the nightly key, Scripts/sign-nightly.sh).
     static let nightly = UpdateInstallPolicy.Endpoints(
-        latestRelease: URL(string: "https://api.github.com/repos/Saffsanity/sill/releases/tags/nightly")!,
+        latestRelease: URL(string: "https://api.github.com/repos/dibstern/sill/releases/tags/nightly")!,
         apiOrigins: github.apiOrigins, downloadPrefix: github.downloadPrefix,
         assetName: "Sill-nightly.zip", manifestName: "Sill-nightly.zip.manifest", stopName: nil, channelTag: "nightly",
         redirectOrigins: github.redirectOrigins, redirectPathPrefix: github.redirectPathPrefix,
         maxRedirects: github.maxRedirects, minAssetBytes: github.minAssetBytes, maxAssetBytes: github.maxAssetBytes)
 
-    /// The only Endpoints Sill.app uses for releases: GitHub, over https, Saffsanity/sill's releases. GitHub sends a
+    /// The only Endpoints Sill.app uses for releases: GitHub, over https, dibstern/sill's releases. GitHub sends a
     /// release download to release-assets.githubusercontent.com (measured 2026-11-11, path
     /// /github-production-release-asset/1381093165/…); objects.githubusercontent.com is its older host.
     static let github = UpdateInstallPolicy.Endpoints(
-        latestRelease: URL(string: "https://api.github.com/repos/Saffsanity/sill/releases/latest")!,
+        latestRelease: URL(string: "https://api.github.com/repos/dibstern/sill/releases/latest")!,
         apiOrigins: ["https://api.github.com"],
-        downloadPrefix: "https://github.com/Saffsanity/sill/releases/download/",
+        downloadPrefix: "https://github.com/dibstern/sill/releases/download/",
         assetName: "Sill.zip", manifestName: "Sill.zip.manifest", stopName: "Sill.zip.stop",
         redirectOrigins: ["https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"],
         redirectPathPrefix: "/github-production-release-asset",

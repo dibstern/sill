@@ -1,3 +1,9 @@
+# Sill Voice
+
+Personal development fork of [Sill](https://github.com/Saffsanity/sill) with optional Skydive voice control and a Tailscale-only connection setting. Start with the [fork setup and build instructions](VOICE.md) and [privacy notes](VOICE-PRIVACY.md). Use both apps from the same fork. Download links and signing instructions in the original project description below refer to upstream Sill.
+
+---
+
 # Sill
 
 Any window from your Mac, on your iPhone and iPad.

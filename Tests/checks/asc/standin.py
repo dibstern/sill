@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified for the independent Sill Voice fork. See NOTICE.
 """A stand-in App Store Connect API on 127.0.0.1 for Scripts/asc.swift's check (run.sh). TEST ONLY.
 
 Every request's bearer token is checked as App Store Connect would: an ES256 JWT whose header says
@@ -36,8 +37,8 @@ S = set(args.scenario)
 START = time.time()
 lock = threading.Lock()
 
-APP = {'type': 'apps', 'id': '6816359860', 'attributes': {'bundleId': 'me.saffer.sill', 'name': 'Sill – Mac Streaming'}}
-OTHER_APP = {'type': 'apps', 'id': '1111111111', 'attributes': {'bundleId': 'me.saffer.sill.other', 'name': 'Another'}}
+APP = {'type': 'apps', 'id': '6816359860', 'attributes': {'bundleId': 'com.dibstern.sillvoice', 'name': 'Sill – Mac Streaming'}}
+OTHER_APP = {'type': 'apps', 'id': '1111111111', 'attributes': {'bundleId': 'com.dibstern.sillvoice.other', 'name': 'Another'}}
 GROUPS = [
     {'id': 'g-insiders', 'name': 'Insiders', 'isInternalGroup': True, 'hasAccessToAllBuilds': False, 'publicLinkEnabled': False},
     {'id': 'g-team', 'name': 'Team', 'isInternalGroup': True, 'hasAccessToAllBuilds': True, 'publicLinkEnabled': False},
