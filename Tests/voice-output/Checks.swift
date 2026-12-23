@@ -18,6 +18,10 @@ private enum OutputChecks {
     }
 
     static func main() {
+        precondition(VoiceRoute.shouldRestore(previous: 1, selected: 2, current: 1)) // cancelled before switch
+        precondition(VoiceRoute.shouldRestore(previous: 1, selected: 2, current: 2))
+        precondition(!VoiceRoute.shouldRestore(previous: 1, selected: 2, current: 3)) // user chose a different device
+        precondition(!VoiceRoute.shouldRestore(previous: 2, selected: 2, current: 2))
         let source = VoiceSamples()
         precondition(!source.ready)
         precondition(!source.push(Data(count: 959)) && !source.push(Data(count: 961)))

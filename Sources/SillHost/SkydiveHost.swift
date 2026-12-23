@@ -32,7 +32,7 @@ struct SkydiveBudget {
 
 @MainActor
 protocol SkydiveOutput: AnyObject {
-    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (Bool) -> Void) -> Bool
+    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (_ manual: Bool, _ clean: Bool) -> Void) -> Bool
     func write(_ pcm: Data) -> Bool
     @discardableResult func stop() -> Bool
 }
@@ -131,9 +131,10 @@ package final class SkydiveHost {
                 self.state = .listening
                 self.deadline = self.now() + 2.5
                 self.send(.listening, id)
-            }, onStopped: { [weak self] clean in
+            }, onStopped: { [weak self] manual, clean in
                 guard let self, self.generation == attempt else { return }
-                self.finish(clean ? .idle : .failed, alreadyStopped: clean)
+                // A failed start can be retried if the Mac restored the previous input.
+                self.finish(manual && clean ? .idle : .failed, alreadyStopped: clean)
             })
             if !accepted, generation == attempt { finish(.failed) }
         case .stop:

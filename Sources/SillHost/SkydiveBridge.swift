@@ -19,7 +19,7 @@ final class SkydiveBridge {
     private var sawActivation = false
 
     func start(onListening: @escaping @MainActor () -> Void,
-               onStopped: @escaping @MainActor (Bool) -> Void) -> Bool {
+               onStopped: @escaping @MainActor (_ manual: Bool, _ clean: Bool) -> Void) -> Bool {
         guard route == nil, AXIsProcessTrusted(),
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").first,
               !app.isTerminated, Launcher.read(app.processIdentifier)?.state == .muted,
@@ -34,20 +34,17 @@ final class SkydiveBridge {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard !Task.isCancelled, let self, self.route === output else { return }
                 guard !app.isTerminated, ContinuousClock.now < deadline else {
-                    self.stop()
-                    onStopped(false)
+                    onStopped(false, self.stop())
                     return
                 }
                 guard output.valid else { continue }
                 guard let button = Launcher.read(pid), button.state == .muted else {
-                    self.stop()
-                    onStopped(false)
+                    onStopped(false, self.stop())
                     return
                 }
                 self.requested = true
                 guard button.press() else {
-                    self.stop()
-                    onStopped(false)
+                    onStopped(false, self.stop())
                     return
                 }
                 break
@@ -57,8 +54,7 @@ final class SkydiveBridge {
                 let state = await Task.detached(priority: .utility) { Launcher.read(pid)?.state }.value
                 guard !Task.isCancelled, let self, self.route === output else { return }
                 guard !app.isTerminated, output.valid, let state else {
-                    self.stop()
-                    onStopped(false)
+                    onStopped(false, self.stop())
                     return
                 }
                 if state != .muted { self.sawActivation = true }
@@ -71,7 +67,7 @@ final class SkydiveBridge {
                     // A manual mute is authoritative. Never try to re-arm it.
                     let manual = self.listening && state == .muted
                     let stopped = self.stop()
-                    onStopped(manual && stopped)
+                    onStopped(manual, stopped)
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(self.listening ? 350 : 120))
@@ -246,11 +242,17 @@ private final class VoiceRoute {
         output.outputProvider = nil
     }
 
+    // An immediate cancel can race the asynchronous switch. Queue a restore even
+    // if that switch has not yet taken effect. Preserve a newly selected third input.
+    static func shouldRestore(previous: AudioDeviceID, selected: AudioDeviceID, current: AudioDeviceID) -> Bool {
+        previous != selected && (current == selected || current == previous)
+    }
+
     func restore() -> Bool {
         guard previous != device else { return true }
         guard let current = Self.deviceID(blackHoleOnly: false) else { return false }
-        // Do not override a different input chosen by the user while this session was active.
-        return current != device || Self.select(previous)
+        guard Self.shouldRestore(previous: previous, selected: device, current: current) else { return true }
+        return Self.select(previous)
     }
 }
 

@@ -49,22 +49,13 @@ jobs:
       - name: Archive for physical iPhones and iPads including Duo
         run: |
           archive="$RUNNER_TEMP/Sill.xcarchive"
-          xcodebuild -project iOSClient/Sill.xcodeproj -scheme Sill -configuration Release \
+          xcodebuild -quiet -project iOSClient/Sill.xcodeproj -scheme Sill -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$archive" \
             -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" archive
           plist="$archive/Products/Applications/Sill.app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.dibstern.sillvoice
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist"
-      - name: Check Sill compatibility and update trust
-        run: |
-          Tests/checks/protocol/run.sh
-          for check in duo hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
-            "Tests/checks/$check/run.sh"
-          done
-          Tests/checks/update-policy/run.sh
-          Tests/checks/update-install/run.sh
-          Tests/checks/test-host/run.sh
       - name: Package for personal signing
         run: |
           out="$RUNNER_TEMP/Sill-Voice"
@@ -86,9 +77,33 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  compatibility:
+    name: Native Sill regression checks
+    if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/skydive-voice'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/select-xcode
+        with:
+          version: '27'
+          fallback: 'false'
+      - name: Check Sill compatibility and update trust
+        run: |
+          Tests/checks/protocol/run.sh
+          for check in duo hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
+            "Tests/checks/$check/run.sh"
+          done
+          Tests/checks/update-policy/run.sh
+          Tests/checks/update-install/run.sh
+          Tests/checks/test-host/run.sh
+
   preview:
     name: Publish the tested personal build
-    needs: apple
+    needs: [apple, compatibility]
     if: >-
       github.repository == 'dibstern/sill' && github.event_name == 'push' &&
       github.ref == 'refs/heads/skydive-voice' && contains(github.event.head_commit.message, '[voice-preview]')

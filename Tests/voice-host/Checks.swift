@@ -5,9 +5,9 @@ private final class FakeOutput: SkydiveOutput {
     var started = 0, writes = 0, stops = 0
     var startOK = true, writeOK = true, stopOK = true
     var ready: (@MainActor () -> Void)?
-    var ended: (@MainActor (Bool) -> Void)?
+    var ended: (@MainActor (Bool, Bool) -> Void)?
 
-    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (Bool) -> Void) -> Bool {
+    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (Bool, Bool) -> Void) -> Bool {
         started += 1
         ready = onListening
         ended = onStopped
@@ -99,7 +99,7 @@ struct Checks {
         issue(.stop)
         precondition(output.stops == 1 && replies[first] == .idle)
         begin()
-        staleStop?(true)
+        staleStop?(true, true)
         precondition(host.state == .listening)
         time += 2.6
         host.check()
@@ -133,7 +133,7 @@ struct Checks {
         precondition(host.state == .idle)
         issue(.probe)
         begin()
-        output.ended?(true)
+        output.ended?(true, true)
         precondition(host.state == .idle && replies[first] == .idle)
         begin()
         host.setEnabled(false)
@@ -144,6 +144,10 @@ struct Checks {
         time += 6.1
         host.check()
         output.ready?()
+        precondition(host.state == .idle && replies[first] == .failed)
+        time += 1
+        issue(.start)
+        output.ended?(false, true)
         precondition(host.state == .idle && replies[first] == .failed)
         begin()
         output.stopOK = false
