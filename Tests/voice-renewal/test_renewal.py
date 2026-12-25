@@ -84,6 +84,101 @@ class Renewal(unittest.TestCase):
         (scratch / "profile.plist").write_bytes(plistlib.dumps({"ExpirationDate": self.new_expiry}))
         return self.phone(scratch / "Payload/Sill.app")
 
+    def prepare_update(self):
+        self.active.chmod(0o700)
+        self.private.chmod(0o700)
+        self.archive_source = self.root / "Sill.xcarchive"
+        self.update_ipa = self.root / "Sill-Voice.ipa"
+        self.update_ipa.write_bytes(b"new app")
+        self.new_build = "2381"
+        self.write_build(self.archive_source / "Products/Applications/Sill.app", self.new_build)
+        r.PLIST.parent.mkdir(parents=True)
+        r.PLIST.write_bytes(plistlib.dumps(r.agent()))
+        self.phones = self.patch(r.device, "phones", return_value={PHONE: ("iPhone", "ABC")})
+        self.query = self.patch(r.device, "device_info", return_value={
+            "apps": [{"bundleIdentifier": r.sign.IOS, "bundleVersion": self.new_build}]})
+
+        def verify(ipa, scratch, team, identity, udid):
+            self.assertEqual((team, identity, udid), (TEAM, None, PHONE))
+            app = self.fake_verify(ipa, scratch, team, identity, udid)
+            if ipa.read_bytes() == self.update_ipa.read_bytes():
+                self.write_build(app, self.new_build)
+            return app
+        self.verify.side_effect = verify
+
+    def write_build(self, app, build):
+        app.mkdir(parents=True, exist_ok=True)
+        (app / "Info.plist").write_bytes(plistlib.dumps(
+            {"CFBundleIdentifier": r.sign.IOS, "CFBundleVersion": build}))
+
+    def queue(self):
+        self.prepare_update()
+        self.assertTrue(r.queue_upgrade(TEAM, PHONE, self.archive_source, self.update_ipa))
+        state = json.loads((self.active / "state.json").read_bytes())
+        self.assertEqual(state["installed"], self.current)
+        self.assertEqual(state["build"], BUILD)
+        self.assertTrue(self.archive.exists())
+        self.assertEqual(state["upgrade"]["build"], self.new_build)
+        return state
+
+    def test_upgrade_matching_device_and_schedule_only(self):
+        self.prepare_update()
+        self.assertFalse(r.queue_upgrade("1234ABCDEF", PHONE, self.archive_source, self.update_ipa))
+        self.assertFalse(r.queue_upgrade(TEAM, PHONE[:-1]+"0", self.archive_source, self.update_ipa))
+        self.write_build(self.archive_source / "Products/Applications/Sill.app", BUILD)
+        self.assertFalse(r.queue_upgrade(TEAM, PHONE, self.archive_source, self.update_ipa))
+        r.PLIST.unlink()
+        self.assertFalse(r.queue_upgrade(TEAM, PHONE, self.archive_source, self.update_ipa))
+        self.verify.assert_not_called()
+        self.assertEqual(json.loads((self.active / "state.json").read_bytes()), self.state)
+
+    def test_upgrade_reachable_only_after_new_build_seen(self):
+        state = self.queue()
+        self.query.return_value["apps"][0]["bundleVersion"] = BUILD
+        r.check(state, "scheduled")
+        self.assertEqual(state["build"], BUILD)
+        self.assertIn("ready", state)
+        self.install.assert_called_once()
+        self.query.return_value["apps"][0]["bundleVersion"] = self.new_build
+        r.check(state, "scheduled")
+        self.assertEqual(state["build"], self.new_build)
+        self.assertNotIn("ready", state)
+        self.assertNotIn("upgrade", state)
+        self.assertTrue(r.archive_path(state).exists())
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(json.loads((self.active / "state.json").read_bytes()), state)
+        self.install.assert_called_once()
+
+    def test_upgrade_never_replace_other_build(self):
+        state = self.queue()
+        self.query.return_value["apps"][0]["bundleVersion"] = "9999"
+        r.check(state, "scheduled")
+        self.install.assert_not_called()
+        self.export.assert_not_called()
+        self.assertEqual(state["build"], BUILD)
+        with self.assertRaises(SystemExit):
+            r.share(state)
+
+    def test_upgrade_confirm_away(self):
+        state = self.queue()
+        self.phones.return_value = {}
+        with patch("builtins.input", side_effect=["", BUILD, self.new_build]):
+            r.confirm(state)
+            r.confirm(state)
+            self.assertEqual(state["build"], BUILD)
+            r.confirm(state)
+            self.assertEqual(state["build"], self.new_build)
+            self.assertNotIn("upgrade", state)
+        self.install.assert_not_called()
+
+    def test_upgrade_file_changed(self):
+        state = self.queue()
+        r.ipa_path(self.active, state["upgrade"]["installed"]).write_bytes(b"changed")
+        with self.assertRaises(SystemExit):
+            r.check(state, "scheduled")
+        self.assertEqual(json.loads((self.active / "state.json").read_bytes())["build"], BUILD)
+        self.assertTrue(self.archive.exists())
+
     def test_outside_window(self):
         self.current["expires"] = deadline(31).isoformat()
         r.check(self.state, "scheduled")

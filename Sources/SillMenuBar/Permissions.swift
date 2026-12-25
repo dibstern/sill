@@ -70,8 +70,29 @@ final class PermissionsModel {
 
     /// Allow… for Accessibility: the system's alert once, then the pane. A grant takes effect at
     /// once, no relaunch.
+    static var usesOverride: Bool {
+        if #available(macOS 27.3, *) { return true }
+        return false
+    }
+
+    func requestSkydive() {
+        guard !SkydiveAccess.granted else { return }
+        SkydiveAccess.request()
+        if Self.usesOverride, !SkydiveAccess.granted { openOverride() }
+        refresh()
+    }
+
+    private func openOverride() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"),
+           NSWorkspace.shared.open(url) { return }
+        openPrivacyPane()
+    }
+
     func requestAccessibility() {
-        if settings.askedAccessibility {
+        if Self.usesOverride {
+            settings.askedAccessibility = true
+            openOverride()
+        } else if settings.askedAccessibility {
             openPrivacyPane("Privacy_Accessibility")
         } else {
             settings.askedAccessibility = true

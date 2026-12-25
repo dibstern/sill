@@ -36,7 +36,9 @@ struct SkydiveBudget {
 
 @MainActor
 protocol SkydiveOutput: AnyObject {
-    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (_ manual: Bool, _ clean: Bool) -> Void) -> Bool
+    func start(authorized: @escaping @MainActor () -> Bool,
+               onListening: @escaping @MainActor () -> Void,
+               onStopped: @escaping @MainActor (SkydivePacket.Issue?, _ clean: Bool) -> Void)
     func write(_ pcm: Data) -> Bool
     func clearAudio() -> Bool
     @discardableResult func stop() -> Bool
@@ -124,7 +126,7 @@ package final class SkydiveHost {
             let attempt = UUID()
             generation = attempt
             state = .starting
-            deadline = time + 6   // Includes the Mac app's AX start and confirmation.
+            deadline = time + 14   // Includes a cold launch, revealing the launcher and checking the audio route.
             watchdog = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
@@ -132,18 +134,19 @@ package final class SkydiveHost {
                     self.check()
                 }
             }
-            let accepted = output.start(onListening: { [weak self] in
+            output.start(authorized: { [weak self] in
+                guard let self, self.generation == attempt, self.owner == id, self.state == .starting else { return false }
+                return self.trusted(id) && self.available && self.now() < self.deadline
+            }, onListening: { [weak self] in
                 guard let self, self.generation == attempt, self.state == .starting else { return }
                 guard self.available, self.trusted(id), self.now() < self.deadline else { self.finish(.failed); return }
                 self.state = .listening
                 self.deadline = self.now() + 2.5
                 self.send(.listening, id)
-            }, onStopped: { [weak self] manual, clean in
+            }, onStopped: { [weak self] issue, clean in
                 guard let self, self.generation == attempt else { return }
-                // A failed start can be retried if the Mac restored the previous input.
-                self.finish(manual && clean ? .idle : .failed, alreadyStopped: clean)
+                self.finish(issue.map(SkydivePacket.issue) ?? .idle, alreadyStopped: clean)
             })
-            if !accepted, generation == attempt { finish(.failed) }
         case .stop:
             if owner == id { finish(.idle) } else { send(.idle, id) }
         case .mute, .resume:
@@ -172,7 +175,7 @@ package final class SkydiveHost {
     func check() {
         guard let id = owner else { return }
         guard trusted(id), available else { finish(.disabled); return }
-        if now() >= deadline { finish(.failed) }
+        if now() >= deadline { finish(state == .starting ? .issue(.timedOut) : .failed) }
     }
 
     private func finish(_ response: SkydivePacket, alreadyStopped: Bool? = nil) {
@@ -185,7 +188,7 @@ package final class SkydiveHost {
         watchdog = nil
         let clean = alreadyStopped ?? output.stop()
         state = clean ? .idle : .checkMicrophone
-        if peers.contains(id), trusted(id) { send(clean ? response : .failed, id) }
+        if peers.contains(id), trusted(id) { send(clean ? response : .issue(.checkMicrophone), id) }
         if !clean {
             // Do not allow another turn until the Mac user checks the mic and
             // explicitly switches voice off and on again.

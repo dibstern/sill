@@ -19,6 +19,7 @@ final class AppModel {
     /// Update Now: the one-click update of the release the check offers (docs/one-click-update-plan.md).
     /// Not available without an update key compiled in (UpdateManifest.releaseKeys).
     let updater: AppUpdater
+    let personal = PersonalUpdater()
     /// `--synthetic`: the Desktop streams a test pattern and the host stays off Bonjour, exactly
     /// as with the CLI's flag. No onboarding in this mode.
     let synthetic = CommandLine.arguments.contains("--synthetic")
@@ -246,6 +247,7 @@ final class AppModel {
 
     /// The update check's schedule and the Mac waking (its switch is wired from `init`).
     private func startUpdates() {
+        if personal.available, !synthetic { personal.start(model: self); return }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updates.systemDidWake() }
         }

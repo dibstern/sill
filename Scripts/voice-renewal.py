@@ -163,11 +163,107 @@ def enroll(selection, ipa):
     status(state)
 
 
+def archive_path(record):
+    # Keep the initial enrollment path compatible. Upgrades use immutable names
+    # so a crash before the atomic state switch always leaves a working archive.
+    if not record.get("versioned"):
+        return ACTIVE / "Archive.zip"
+    sign.require(re.fullmatch(r"[0-9a-f]{64}", record["archive"]), "Invalid archive digest.")
+    return ACTIVE / ("Archive-" + record["archive"] + ".zip")
+
+
+def queue_upgrade(team, udid, archive, ipa):
+    """Remember a signed upgrade only for an existing, matching opt-in schedule."""
+    if not PLIST.exists() or not ACTIVE.exists():
+        return False
+    for folder in (BASE, ACTIVE):
+        sign.require(not folder.is_symlink() and folder.stat().st_uid == os.getuid()
+                     and not folder.stat().st_mode & 0o077, "The renewal folder must be private.")
+    with os.fdopen(os.open(BASE / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Renewal is busy. Try the update again when the renewal or share finishes.")
+        if not PLIST.exists() or PLIST.is_symlink() or sign.info(PLIST) != agent():
+            return False
+        state = json.loads((ACTIVE / "state.json").read_bytes())
+        validate(state)
+        if (team, udid) != (state["team"], state["udid"]):
+            return False
+        phone = sign.info(archive / "Products/Applications/Sill.app/Info.plist")
+        build = phone["CFBundleVersion"]
+        sign.require(archive.name == "Sill.xcarchive" and phone["CFBundleIdentifier"] == sign.IOS
+                     and re.fullmatch(r"[0-9]{1,10}", build), "Unexpected upgrade archive.")
+        previous = state.get("upgrade")
+        if int(build) <= int(state["build"]) or (previous and int(build) < int(previous["build"])):
+            return False
+        with tempfile.TemporaryDirectory(dir=BASE) as temp:
+            scratch = Path(temp)
+            copy = scratch / "update.ipa"
+            shutil.copyfile(ipa, copy)
+            app = sign.verify_ipa(copy, scratch, team, None, udid)
+            item = describe(app, scratch, copy, build)
+            packed = scratch / "Archive.zip"
+            sign.run("ditto", "-c", "-k", "--keepParent", archive, packed)
+            candidate = dict(build=build, installed=item, archive=digest(packed), versioned=True)
+            packed.replace(archive_path(candidate))
+            copy.replace(ipa_path(ACTIVE, item))
+            state["upgrade"] = candidate
+            save(state)
+        if previous:
+            discard_replaced(previous, state)
+        return True
+
+
+def discard_replaced(previous, state):
+    current = [state] + ([state["upgrade"]] if state.get("upgrade") else [])
+    keep = {archive_path(s) for s in current}
+    keep.update(ipa_path(ACTIVE, s[key]) for s in current for key in ("installed", "ready") if s.get(key))
+    for path in [archive_path(previous)] + [ipa_path(ACTIVE, previous[key]) for key in ("installed", "ready")
+                                           if previous.get(key)]:
+        if path not in keep:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+
+
+def installed_build(udid):
+    """Ask only the enrolled physical device. A stale listing cannot confirm delivery."""
+    try:
+        phone = device.phones(allow_wifi=True).get(udid)
+        if phone:
+            apps = device.device_info("device", "info", "apps", "--device", phone[1],
+                                      "--bundle-id", sign.IOS)["apps"]
+            if (isinstance(apps, list) and len(apps) == 1 and apps[0].get("bundleIdentifier") == sign.IOS
+                    and device.phones(allow_wifi=True).get(udid) == phone):
+                return str(apps[0]["bundleVersion"])
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def adopt_upgrade(state):
+    candidate = state["upgrade"]
+    sign.require(int(candidate["build"]) > int(state["build"]) and candidate.get("versioned")
+                 and digest(archive_path(candidate)) == candidate["archive"], "Invalid queued upgrade.")
+    next_state = dict(team=state["team"], udid=state["udid"], build=candidate["build"],
+                      installed=candidate["installed"], archive=candidate["archive"], versioned=True)
+    validate(next_state)
+    with tempfile.TemporaryDirectory() as temp:
+        verified(next_state, next_state["installed"], Path(temp))
+    notify(next_state, "Automatic renewal now follows Sill Voice build " + next_state["build"] + ".")
+    discard_replaced(state, next_state)
+    state.clear()
+    state.update(next_state)
+
+
 def status(state):
     print(f"Build {state['build']} · iPhone ending {state['udid'][-6:]} · team {state['team']}")
     print("Last installed profile expires", state["installed"]["expires"], "UTC")
     if state.get("ready"):
         print("Awaiting installation. New profile expires", state["ready"]["expires"], "UTC")
+    if state.get("upgrade"):
+        print("Awaiting confirmation of build", state["upgrade"]["build"],
+              "on the iPhone. Reconnect it to Xcode or run Renew-Voice.command confirm.")
     if state.get("notice"):
         print(state["day"], state["notice"])
     print(COMMANDS)
@@ -178,7 +274,7 @@ def expires(item):
 
 
 def refresh(state, scratch):
-    archive = ACTIVE / "Archive.zip"
+    archive = archive_path(state)
     sign.require(digest(archive) == state["archive"], "Saved archive changed. Reinstall from a trusted release.")
     sign.run("ditto", "-x", "-k", archive, scratch)
     source = scratch / "Sill.xcarchive"
@@ -220,6 +316,13 @@ def complete(state):
 
 
 def check(state, mode):
+    if state.get("upgrade"):
+        observed = installed_build(state["udid"])
+        if observed == state["upgrade"]["build"]:
+            adopt_upgrade(state)
+        elif observed and observed != state["build"]:
+            notify(state, "The iPhone has a different build. No automatic install. Re-enroll to change builds.")
+            return
     if state.get("ready") and expires(state["ready"]) <= now():
         state.pop("ready")
         state.pop("shared", None)
@@ -246,6 +349,15 @@ def check(state, mode):
 
 
 def share(state):
+    if state.get("upgrade"):
+        observed = installed_build(state["udid"])
+        if observed == state["upgrade"]["build"]:
+            adopt_upgrade(state)
+        elif observed:
+            sign.require(observed == state["build"], "Sill Voice changed. Refusing an older package.")
+        else:
+            sign.require(input(f"Verify the phone still runs build {state['build']}. Enter its build number > "
+                               ).strip() == state["build"], "Check the installed build and run confirm if updated.")
     # A download is not an installation receipt. Only record a pending share.
     item = state.get("ready") or state["installed"]
     with tempfile.TemporaryDirectory() as temp:
@@ -264,6 +376,18 @@ def share(state):
 
 
 def confirm(state):
+    if state.get("upgrade"):
+        upgrade = state["upgrade"]
+        observed = installed_build(state["udid"])
+        if observed == upgrade["build"]:
+            return adopt_upgrade(state)
+        print(f"Pending Sill Voice build {upgrade['build']}, profile expires {upgrade['installed']['expires']} UTC.")
+        if not observed and input("Verify the iPhone build and expiry in Settings. Enter its build number "
+                                  "to confirm the update, or Return to skip > ").strip() == upgrade["build"]:
+            return adopt_upgrade(state)
+        if not state.get("shared"):
+            print("Upgrade remains pending.")
+            return
     sign.require(state.get("ready") and state["ready"]["ipa"] == state.get("shared")
                  and expires(state["ready"]) > now(), "No pending shared renewal.")
     if input("Did Sill Voice reopen and show the later profile expiry on your iPhone? [y/N] > "

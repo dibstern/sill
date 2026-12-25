@@ -113,6 +113,12 @@ package final class StreamCoordinator {
     /// `--virtual-display`, or the app's setting. Every branch this adds is behind this flag;
     /// without it the coordinator behaves as before. It changes only inside `select` (`adopt`).
     private var virtualDisplay: Bool { config.virtualDisplay }
+    package static var spacemanRunning: Bool {
+        SpacemanCapture.running { bundle in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundle).contains { !$0.isTerminated }
+        }
+    }
+    private var windowMode: SpacemanCapture.Mode = .normal
     /// This process runs NSApplication's event loop (the app always, the CLI under
     /// --virtual-display), so `NSWorkspace.frontmostApplication` is current (see `activePID`).
     /// The virtual display needs that loop too: without it the setting is forced off.
@@ -468,6 +474,17 @@ package final class StreamCoordinator {
     /// identity, no TXT tag, no kind 18, no remote door, no `away` in kind 16: exactly the host
     /// as before.
     package let remote: RemoteAccess?
+
+    // A short-lived link exists only in memory. Never broadcast it with host settings or store it in logs.
+    private var updateOffer = Data()
+    package func setPhoneUpdate(_ data: Data) {
+        updateOffer = data.count <= StreamMessage.maxHostPayload(for: .voiceUpdate) ? data : Data()
+        for c in connections.values { sendPhoneUpdate(c) }
+    }
+    private func sendPhoneUpdate(_ connection: NWConnection) {
+        guard let voice = skydive, voice.unlocked(), voice.trusted(ObjectIdentifier(connection)) else { return }
+        server.send(StreamMessage(kind: .voiceUpdate, timestamp: 0, isKeyframe: false, payload: updateOffer), to: connection)
+    }
 
     /// This permission is exclusively a Mac menu choice, outside HostSettingsChange.
     package private(set) var skydive: SkydiveHost?
@@ -1001,7 +1018,8 @@ package final class StreamCoordinator {
                 guard let self, let c = self.connections[id] else { return }
                 self.server.send(packet.message, to: c)
             }
-            server.onSkydive = { [weak voice] packet, connection, open, time in
+            server.onSkydive = { [weak voice, weak self] packet, connection, open, time in
+                if packet == .probe, open, let self, !self.updateOffer.isEmpty { self.sendPhoneUpdate(connection) }
                 voice?.receive(packet, from: ObjectIdentifier(connection), arrivedUnlocked: open, at: time)
             }
             skydive = voice
@@ -2591,6 +2609,8 @@ package final class StreamCoordinator {
     /// it later), is a fit for `fits`: the window goes back to its own frame when it stops streaming
     /// (`restoreFits`, issue #57). None once the host is shutting down: nothing would put it back.
     private func fitToViewport(_ window: SCWindow) -> CGSize? {
+        // Aa or a rotation can arrive before the next catalog poll notices a tiler launch.
+        guard windowMode.permitsWindowChanges, !Self.spacemanRunning else { return nil }
         guard !shuttingDown, let v = viewport, let textScale = v.scale, textScale > 0, v.width > 0, v.height > 0 else { return nil }
         let target = CGSize(width: (v.width / textScale).rounded(), height: (v.height / textScale).rounded())
         let current = Self.liveBounds(of: window.windowID)?.size ?? window.frame.size
@@ -2841,8 +2861,29 @@ package final class StreamCoordinator {
         // all, kept through a restart that keeps it (a window picked, a rotation, a resize).
         judgeLinks(source == .none ? nil : LinkJudge.Quality(bitrate: bitrate, fps: fps, captureScale: Double(captureScale)))
         let comeForward = bringForward || cameHome
+        let usesTiler = Self.isWindow(source) && Self.spacemanRunning
+        let mode = SpacemanCapture.mode(window: Self.isWindow(source), running: usesTiler)
+        let priorMode = windowMode
+        windowMode = mode
+        defer {
+            if !Self.isWindow(active) { windowMode = .normal }
+            if windowMode != priorMode { publishSettings() }
+        }
 
-        if virtualDisplay {
+        if !mode.permitsWindowChanges {
+            // If Spaceman started mid-stream, unwind only Sill's own stage. Re-read the
+            // window after it goes home, then use the existing single-window capture.
+            if stage.isStaged {
+                await stage.leaveFullScreenIfNeeded()
+                await stage.releaseHome()
+                await catalog.refreshWindows()
+                leftStage = true
+                guard !shuttingDown else { active = .none; broadcastList(); return }
+            }
+            status.update { $0.lastStageFailure = nil }
+            Stats.shared.bump("win.tiled")
+            print("Window capture: Spaceman manages placement. Streaming the selected window in place.")
+        } else if virtualDisplay {
             // The stage follows the selection. A different window sends the staged one home first
             // and keeps the display for the newcomer; the same window keeps its place (prepare then
             // skips the move); none or desktop puts the window back and removes the display.
@@ -2914,7 +2955,7 @@ package final class StreamCoordinator {
             streamedPID = w.owningApplication.map { (window: id, pid: $0.processID) }
             title = Self.menuTitle(for: w)
             var size = w.frame.size
-            if virtualDisplay, stage.disabledReason == nil, lockAllowed.virtualDisplay {
+            if mode.permitsWindowChanges, virtualDisplay, stage.disabledReason == nil, lockAllowed.virtualDisplay {
                 let want = wantedStage(for: w)
                 // A window Sill sized in regular mode (the virtual display turned on while it
                 // streamed): the stage keeps the frame it would have gone back to as its way home.
@@ -2967,7 +3008,7 @@ package final class StreamCoordinator {
                 // Fit the window to the client's panel before capture starts, so the stream comes up
                 // at the new size instead of restarting once the catalog notices. `w` is a snapshot
                 // with the old frame; the window server has the new one.
-                if acts, let resized = fitToViewport(w) { size = Self.liveBounds(of: id)?.size ?? resized }
+                if acts, mode.permitsWindowChanges, let resized = fitToViewport(w) { size = Self.liveBounds(of: id)?.size ?? resized }
                 describe = "\(w.owningApplication?.applicationName ?? "?") — \(w.title ?? "")\(useSoftwareEncoder ? " (software encoder)" : "")"
             }
             if sourceRect == nil {
@@ -4001,6 +4042,15 @@ package final class StreamCoordinator {
             Task { @MainActor in _ = await self.followTabSwap(for: id) }
             return
         }
+        // Catch a tiler launch or exit even when the selected window is idle and
+        // ScreenCaptureKit has stopped delivering frames. Use the existing 2 s poll.
+        if case .window(let id) = active, tilerChanged(for: id) {
+            Task { @MainActor in
+                guard self.tilerChanged(for: id) else { return }
+                await self.select(.window(id))
+            }
+            return
+        }
         if virtualDisplay, stage.isStaged {
             pendingStageCaptureRefresh = stage.captureGeneration
             Task { @MainActor in await self.refreshStageCaptureIfNeeded() }
@@ -4013,6 +4063,13 @@ package final class StreamCoordinator {
             guard !self.switching, self.active == .window(id) else { return }
             await self.select(.window(id))
         }
+    }
+
+    private func tilerChanged(for id: CGWindowID) -> Bool {
+        guard case .window(let current) = active else { return false }
+        return SpacemanCapture.needsRestart(window: id, active: current, mode: windowMode,
+                                            running: Self.spacemanRunning, connected: catalog.clientCount > 0,
+                                            canAct: lockAllowed.actsOnWindows, busy: switching || shuttingDown)
     }
 
     /// A changed allowlist goes through select's stop/start, never a running SCStream update.
@@ -5806,6 +5863,12 @@ package final class StreamCoordinator {
     /// went through), for Aa's Off, after which the stream restarts at the window's own size.
     @discardableResult
     private func restoreFits(keeping keep: CGWindowID?) -> Bool {
+        if !fits.entries.isEmpty, Self.spacemanRunning {
+            // A newly running tiler has taken over any previously fitted window.
+            // Do not overwrite its layout when the stream ends or Aa turns off.
+            for id in Array(fits.entries.keys) { _ = fits.take(id) }
+            return false
+        }
         var windows = WindowSizer.AXWindows(sizer: sizer)
         var putBack = false
         for s in fits.restore(keeping: keep, staged: stage.placement?.windowID, on: &windows) {
@@ -6426,6 +6489,9 @@ package final class StreamCoordinator {
                                       link: link,
                                       audioNote: t.sendAudio ? s.audio?.note : nil,
                                       sessionPaired: sessionPaired(id))
+        if windowMode == .managed, Self.isWindow(active), !lockReading.locked {
+            state.stream?.windowSizeManaged = true
+        }
         state.virtualDesktopState = virtualDesktopState(target: t, snapshot: s, viewport: viewports[id])
         return state
     }
@@ -6509,6 +6575,9 @@ package final class StreamCoordinator {
     /// the device as the fallback reason on the next pick.
     private func virtualDisplayNote(target t: HostConfig, snapshot s: HostStatusSnapshot) -> String? {
         if !appKitLoop { return "Start SillHost with --virtual-display to use it." }
+        if windowMode == .managed, Self.isWindow(active), !lockReading.locked {
+            return "The Mac’s window manager controls this window’s size and position. Pinch to zoom."
+        }
         if s.virtualDisplayAPIMissing, let p = s.virtualDisplayProblem { return "Not available on this version of macOS: \(p)" }
         guard t.virtualDisplay else { return nil }
         if let p = s.virtualDisplayProblem { return "Off for this session: \(p). Turn it off and on to try again." }

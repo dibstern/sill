@@ -120,6 +120,32 @@ struct Checks {
         reply(.listening)
         expect(.ready)
 
+        // Each reply ends only an active attempt on this socket, gives a specific action,
+        // and prevents a stale listening confirmation from opening the microphone.
+        var diagnostics = Set<String>()
+        for issue in SkydivePacket.Issue.allCases {
+            voice.warning = nil
+            reply(.issue(issue))
+            precondition(voice.warning == nil)
+            voice.toggle()
+            AVAudioApplication.grant(true)
+            voice.receive(.issue(issue), from: other)
+            expect(.starting, [.start])
+            reply(.issue(issue))
+            reply(.listening)
+            expect(.ready)
+            precondition(diagnostics.insert(voice.warning!).inserted)
+            if issue == .protection { precondition(voice.warning!.contains("System & App Protection Override")) }
+            if issue == .launcher { precondition(voice.warning!.contains("Control-Space")) }
+        }
+        voice.warning = nil
+        voice.toggle()
+        AVAudioApplication.grant(true)
+        clock.advance(15)
+        expect(.starting, [.start])
+        clock.advance(2)
+        expect(.stopping, [.stop])
+        reply(.idle)
         voice.toggle()
         expect(.requesting)
         AVAudioApplication.grant(false)

@@ -18,6 +18,8 @@ defaults:
 
 jobs:
   apple:
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
     if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/skydive-voice'
     runs-on: xcode-27
     timeout-minutes: 45
@@ -37,6 +39,10 @@ jobs:
           Tests/voice-cache/run.sh
           Tests/voice-renewal/run.sh
           Tests/voice-share/run.sh
+          Tests/voice-release/run.sh
+          Tests/voice-update/run.sh
+          Tests/voice-offer/run.sh
+          Tests/voice-capture/run.sh
           swiftc -parse-as-library Sources/SillMenuBar/StatusGlyph.swift Tests/voice-status/Checks.swift -o "$RUNNER_TEMP/voice-status"
           "$RUNNER_TEMP/voice-status"
           Tests/voice/run.sh
@@ -47,10 +53,14 @@ jobs:
           Tests/voice-output/run.sh
       - name: Build and check the Mac host
         run: |
-          SILL_SIGN_IDENTITY=- Scripts/make-app.sh
+          SILL_VOICE_PREVIEW="$GITHUB_RUN_NUMBER" SILL_SIGN_IDENTITY=- Scripts/make-app.sh
           app=".build/Sill Voice.app"
           codesign --verify --strict --verbose "$app"
           test -f "$app/Contents/Resources/Assets.car"
+          tools="$app/Contents/Resources/PersonalUpdate"
+          test "$(cat "$tools/PREVIEW")" = "$GITHUB_RUN_NUMBER"
+          test -s "$tools/voice_release.py"
+          /usr/bin/python3 -I -B "$tools/voice_update.py" status | grep -F 'Sign-Voice.command'
           test -f "$app/Contents/Resources/AppIcon.icns"
           test -x "$app/Contents/MacOS/SillVoice"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Sill Voice"
@@ -73,6 +83,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSBonjourServices:0' "$plist")" = "_sillvoice._tcp"
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$plist"
       - name: Package for personal signing
+        id: package
         run: |
           out="$RUNNER_TEMP/Sill-Voice"
           mkdir -p "$out"
@@ -87,6 +98,7 @@ jobs:
           cd "$RUNNER_TEMP"
           ditto -c -k --keepParent --sequesterRsrc Sill-Voice Sill-Voice-Apple.zip
           shasum -a 256 Sill-Voice-Apple.zip > Sill-Voice-Apple.zip.sha256
+          echo "digest=$(cut -d' ' -f1 Sill-Voice-Apple.zip.sha256)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Sill-Voice-Apple
@@ -126,7 +138,7 @@ jobs:
           Tests/checks/test-host/run.sh
 
   preview:
-    name: Publish the tested personal build
+    name: Publish Sill Voice ${{ needs.apple.outputs.digest }}
     needs: [apple, compatibility]
     if: >-
       github.repository == 'dibstern/sill' && github.event_name == 'push' &&
@@ -142,6 +154,7 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Sill-Voice-Apple
           sha256sum --check Sill-Voice-Apple.zip.sha256
+          test "$(cut -d' ' -f1 Sill-Voice-Apple.zip.sha256)" = "${{ needs.apple.outputs.digest }}"
           tag="voice-preview-$GITHUB_RUN_NUMBER"
           gh release create "$tag" Sill-Voice-Apple.zip Sill-Voice-Apple.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \

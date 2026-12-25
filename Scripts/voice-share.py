@@ -198,8 +198,8 @@ def handler(routes, login, expires):
     return Install
 
 
-def share(ipa, build):
-    if not sys.stdout.isatty():
+def share(ipa, build, *, on_ready=None, cancelled=lambda: False):
+    if on_ready is None and not sys.stdout.isatty():
         raise SystemExit("Open this command in Terminal so the private link stays out of logs.")
     binary = cli()
     origin, login = identity(report(binary, "status"))
@@ -212,11 +212,14 @@ def share(ipa, build):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), handler(routes, login, expired)) as server:
         with private_proxy(binary, origin, server.server_port) as proxy:
-            print("Open this private link in Safari on your iPhone, then tap Install Sill Voice.\n"
-                  "Keep both devices on the same Tailscale account. Do not share the link.\n"
-                  "Available for up to 15 minutes. Press Control-C to close it sooner.\n\n" + url, flush=True)
+            if on_ready:
+                on_ready(url + "manifest.plist", int(wall))
+            else:
+                print("Open this private link in Safari on your iPhone, then tap Install Sill Voice.\n"
+                      "Keep both devices on the same Tailscale account. Do not share the link.\n"
+                      "Available for up to 15 minutes. Press Control-C to close it sooner.\n\n" + url, flush=True)
             server.timeout = 0.5
-            while not expired():
+            while not expired() and not cancelled():
                 if proxy.poll() is not None:
                     raise SystemExit("The Tailscale sharing session ended.")
                 server.handle_request()

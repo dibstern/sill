@@ -18,6 +18,17 @@ private enum OutputChecks {
     }
 
     static func main() {
+        // Never post real events or launch anything in tests. Verify that a cold start,
+        // a missing permission or ambiguous AX reads cannot repeatedly toggle the launcher.
+        var reveal = Launcher.Reveal()
+        precondition(!reveal.shouldOpen(missing: true, ready: false, elapsed: .seconds(1)))
+        precondition(!reveal.shouldOpen(missing: true, ready: true, elapsed: .milliseconds(150)))
+        precondition(!reveal.shouldOpen(missing: true, ready: true, elapsed: .milliseconds(300)))
+        precondition(!reveal.shouldOpen(missing: false, ready: true, elapsed: .milliseconds(500)))
+        precondition(!reveal.shouldOpen(missing: true, ready: true, elapsed: .milliseconds(700)))
+        precondition(reveal.shouldOpen(missing: true, ready: true, elapsed: .milliseconds(900)))
+        precondition(!reveal.shouldOpen(missing: true, ready: true, elapsed: .seconds(1)))
+        precondition(!SkydiveApp.valid(URL(fileURLWithPath: "/usr/bin/true")))
         precondition(VoiceRoute.shouldRestore(previous: 1, selected: 2, current: 1)) // cancelled before switch
         precondition(VoiceRoute.shouldRestore(previous: 1, selected: 2, current: 2))
         precondition(!VoiceRoute.shouldRestore(previous: 1, selected: 2, current: 3)) // user chose a different device

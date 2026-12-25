@@ -395,6 +395,7 @@ enum LockPolicy {
     /// still goes, `passesLocked`). The window list, settings, the Mac's identity, the menus' answers (none
     /// has items while locked), pongs and ticks go as ever.
     static func withheld(_ kind: StreamMessageKind, picture: Picture?, reading r: Reading, offConsoleView view: Bool = false) -> Bool {
+        if kind == .voiceUpdate { return r.locked }
         // The off-console view: its pictures, thumbnails, icons and apps go; nothing of the console's.
         if view, r == .offConsole { return viewWithholds(kind) }
         guard r.locked else { return false }

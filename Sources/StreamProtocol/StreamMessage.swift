@@ -138,6 +138,7 @@ public enum StreamMessageKind: UInt8 {
                              // where kind 34 may go (FilePolicy)
     // Fork-local, not upstream's reserved microphone kind 48. See SkydivePacket.
     case skydiveVoice = 192
+    case voiceUpdate = 193   // paired Mac → iPhone only, temporary private install offer
     case unknown = 255       // never sent: what parseHeader yields for a kind this build does not know
 }
 
@@ -171,6 +172,7 @@ public struct StreamMessage {
     /// `maxClientPayload` (#300's D10: 12 MiB was allowed to every connection, one that never subscribed
     /// and a locked Mac's too).
     public static func maxClientPayload(for kind: StreamMessageKind, clipboardImages: Bool) -> Int {
+        if kind == .voiceUpdate { return 0 }
         if kind == .skydiveVoice { return SkydivePacket.maxPayload }
         return kind == .clipboard && clipboardImages ? maxClipboardPayload : maxClientPayload
     }
@@ -178,6 +180,7 @@ public struct StreamMessage {
     /// What a device takes from a host in one message of `kind`.
     public static func maxHostPayload(for kind: StreamMessageKind) -> Int {
         switch kind {
+        case .voiceUpdate: return 1024
         case .skydiveVoice: return SkydivePacket.controlSize
         case .frame: return maxFramePayload
         case .clipboard: return maxClipboardPayload
@@ -283,6 +286,13 @@ public enum SkydivePacket: Equatable, Sendable {
     case pcm(Data)
     // Repeat mute while the phone mic is closed. Only resume can reopen the same turn.
     case mute, muted, resume
+    // Fixed host-only codes. Never send window names, error strings or other local Mac details.
+    public enum Issue: UInt8, CaseIterable, Sendable, Error {
+        case accessibility = 14, protection = 15, installation = 16, launch = 17, launcher = 18
+        case alreadyActive = 19, blackHole = 20, audioRoute = 21, press = 22, confirmation = 23
+        case checkMicrophone = 24, timedOut = 25, unverified = 26
+    }
+    case issue(Issue)
 
     public static let sampleRate = 24_000
     public static let byteCount = sampleRate / 50 * 2
@@ -297,8 +307,13 @@ public enum SkydivePacket: Equatable, Sendable {
     }
 
     public init?(payload: Data) {
-        guard payload.count >= Self.controlSize, payload.starts(with: Self.prefix),
-              let code = Code(rawValue: payload[payload.startIndex + Self.prefix.count]),
+        guard payload.count >= Self.controlSize, payload.starts(with: Self.prefix) else { return nil }
+        let raw = payload[payload.startIndex + Self.prefix.count]
+        if payload.count == Self.controlSize, let issue = Issue(rawValue: raw) {
+            self = .issue(issue)
+            return
+        }
+        guard let code = Code(rawValue: raw),
               payload.count == (code == .pcm ? Self.maxPayload : Self.controlSize) else { return nil }
         switch code {
         case .probe: self = .probe
@@ -333,6 +348,9 @@ public enum SkydivePacket: Equatable, Sendable {
         case .mute: code = .mute
         case .muted: code = .muted
         case .resume: code = .resume
+        case .issue(let reason):
+            return StreamMessage(kind: .skydiveVoice, timestamp: 0, isKeyframe: false,
+                                 payload: Data(Self.prefix + [reason.rawValue]))
         }
         var data = Data(Self.prefix)
         data.append(code.rawValue)

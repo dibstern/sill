@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import ObjectiveC
 import UIKit
@@ -71,10 +72,18 @@ extension StreamClient {
 
     /// Whether Aa can be used now: only while a window streams (`TextScale.selectable`; Noah,
     /// 2026-10-29). Every bar's Aa asks here, and the harness's `-SillScaleOpen`.
-    var textScaleSelectable: Bool { TextScale.selectable(streaming: active) && !lockView }
+    var textScaleSelectable: Bool {
+        TextScale.selectable(streaming: active) && !lockView && settings.host?.stream?.windowSizeManaged != true
+    }
 
     /// What VoiceOver hears after a dimmed Aa: in the off-console view no window is sized (docs/off-console-plan.md).
-    var textScaleUnavailableHint: String { lockView ? LockedMac.viewTextScaleHint : TextScale.unavailableHint }
+    var textScaleUnavailableHint: String {
+        if lockView { return LockedMac.viewTextScaleHint }
+        if settings.host?.stream?.windowSizeManaged == true {
+            return "The Mac’s window manager controls the size of this window. Pinch to zoom."
+        }
+        return TextScale.unavailableHint
+    }
 
     /// The session ended (`tearDown`): its last viewport and a pointer re-send still waiting go with
     /// it, so neither reaches the next connection, whose stream screen sends a viewport of its own

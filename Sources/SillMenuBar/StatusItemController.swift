@@ -20,6 +20,7 @@ struct MenuEntry: Equatable {
         case setDirectWireless(Bool)
         case setSendAudio(Bool)
         case setSkydiveVoice(Bool), stopSkydive, setTailscaleOnly(Bool)
+        case checkVoiceUpdates, requestSkydive
         case setMaxFPS(Int), setBitrate(Int), setCaptureScale(CGFloat)
         case toggleLaunchAtLogin
         case showLog, showSettings, quit
@@ -196,6 +197,16 @@ enum MenuBuilder {
         if update != nil { model.updater.refresh() }
         var menu = entries(presentation: model.presentation, config: model.settings.config, login: login, permissions: permissions,
                            update: update, install: model.updater.menu)
+        if model.personal.available, !model.synthetic {
+            let busy = model.personal.busy
+            let action: MenuEntry.Action = busy || model.personal.macReady ? .showSettingsTab(.general) : .checkVoiceUpdates
+            let title = model.personal.macReady ? "Finish Sill Voice Update…" : busy ? "Updating Sill Voice…" : "Check for Updates…"
+            let note = model.personal.sharing ? "Tap Update on your iPhone" : "Sign both apps here and share privately via Tailscale"
+            menu.insert(MenuEntry(kind: .item, title: title, subtitle: note, action: action), at: 1)
+        }
+        if StreamCoordinator.spacemanRunning, let index = menu.firstIndex(where: { $0.title == "Virtual Display" }) {
+            menu[index].subtitle = "Spaceman active · windows stream in place"
+        }
         if let host = model.coordinator, let voice = host.skydive {
             if let remote = model.remote {
                 let only = remote.tailscaleOnly, blocker = model.tailnetBlocker
@@ -217,6 +228,11 @@ enum MenuBuilder {
             menu.insert(MenuEntry(kind: .item, title: "Allow Skydive Voice", subtitle: note,
                                   checked: voice.enabled, enabled: canChange, attention: voice.state == .checkMicrophone,
                                   action: .setSkydiveVoice(!voice.enabled)), at: 1)
+            if voice.enabled, !SkydiveAccess.granted {
+                let pane = PermissionsModel.usesOverride ? "System & App Protection Override" : "Accessibility"
+                menu.insert(MenuEntry(kind: .item, title: "Allow Control of Skydive…", subtitle: pane,
+                                      enabled: host.canChangeLocalAccess, attention: true, action: .requestSkydive), at: 1)
+            }
             if voice.state == .starting || voice.state == .listening || voice.state == .muted {
                 let subtitle = voice.state == .muted ? "Phone microphone muted · Skydive still connected"
                                                      : "Skydive is using a paired microphone"
@@ -383,6 +399,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .setVirtualDesktop(let on): model.settings.config.virtualDesktop = on
         case .setDirectWireless(let on): model.settings.config.directWireless = on
         case .setSendAudio(let on): model.settings.config.sendAudio = on
+        case .checkVoiceUpdates:
+            model.showSettings?(.general)
+            model.personal.check()
+        case .requestSkydive:
+            if model.coordinator?.canChangeLocalAccess == true { model.permissions.requestSkydive() }
         case .stopSkydive: model.coordinator?.skydive?.stopListening()
         case .setTailscaleOnly(let on):
             guard model.tailnetBlocker == nil else { return }
@@ -405,6 +426,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
             }
             model.setSkydiveVoice(on)
+            if on, model.coordinator?.canChangeLocalAccess == true { model.permissions.requestSkydive() }
         case .setMaxFPS(let fps): model.settings.config.maxFPS = fps
         case .setBitrate(let bitrate): model.settings.config.bitrate = bitrate
         case .setCaptureScale(let scale): model.settings.config.captureScale = scale

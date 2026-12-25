@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 
 // The Mac's settings as a device sees and changes them (kinds 16 and 17, see StreamMessage.swift):
@@ -123,6 +124,8 @@ public struct RunningStream: Codable, Hashable, Sendable {
     /// The encoder's target (per-60 bitrate × fps / 60), whole Mbps.
     public var mbps: Int
     public var onVirtualDisplay: Bool
+    /// The Mac's tiling window manager controls this window’s geometry. Older hosts omit the field.
+    public var windowSizeManaged: Bool?
 
     public init(width: Int, height: Int, fps: Int, mbps: Int, onVirtualDisplay: Bool) {
         self.width = width; self.height = height; self.fps = fps; self.mbps = mbps

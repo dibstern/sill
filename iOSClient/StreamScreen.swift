@@ -518,6 +518,19 @@ struct StreamScreen: View {
                                alignment: corner == .topTrailing ? .topTrailing : .bottomTrailing)
                         .position(x: panel.midX, y: panel.midY)
                         .transition(.opacity)
+                } else if !hidden, clipboardChipAllowed, !client.voiceUpdateDismissed,
+                          let offer = client.voiceUpdateOffer, let panel = tourTargets[.stream] {
+                    // Files, recording and clipboard take precedence. The same action stays in Settings.
+                    let corner = ClipboardPolicy.chipCorner(landscape: layout == .landscape, linkLineShown: streamLine != nil)
+                    let widest = corner == .bottomTrailing ? DuoPosture.clipboardChipMaxWidth(panel: panel, toggle: keyboardToggleFrame)
+                                                           : max(0, panel.width - 16)
+                    VoiceUpdateChip(client: client, id: offer.id, build: offer.build)
+                        .frame(maxWidth: widest, alignment: .trailing)
+                        .padding(8)
+                        .frame(width: panel.width, height: panel.height,
+                               alignment: corner == .topTrailing ? .topTrailing : .bottomTrailing)
+                        .position(x: panel.midX, y: panel.midY)
+                        .transition(.opacity)
                 }
                 // Settings (docs/settings-pane-plan.md): a whole-screen pane over everything above, a sibling after
                 // the layouts so it takes every touch over the stream's UIKit input view, as the pairing overlay
@@ -2377,6 +2390,54 @@ private struct TopBar: View {
                     .foregroundStyle(open ? Palette.accent : Palette.barLabel)
             }
         }
+    }
+}
+
+/// No URL in the button or the accessibility tree. Recheck the offer on tap.
+private struct VoiceUpdateChip: View {
+    @ObservedObject var client: StreamClient
+    let id: UUID
+    let build: String
+
+    var body: some View {
+        let web = client.voiceUpdateNeedsPage
+        HStack(spacing: 0) {
+            Button { client.openVoiceUpdate(id, web: web) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: web ? "safari" : "arrow.down.circle.fill")
+                        .foregroundStyle(Palette.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(web ? "Open install page" : "Update Sill Voice")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Palette.text)
+                        Text("Build \(build) · Tailscale")
+                            .font(.caption)
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                }
+                .frame(minHeight: 44)
+                .padding(.leading, 14)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint(web ? "Open the private install page in your browser." : "Request iOS installation from the paired Mac.")
+            Button { client.dismissVoiceUpdate(id) } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Dismiss update")
+            .accessibilityHint("You can still install in Settings while the link is active.")
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Palette.bar))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1)))
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
     }
 }
 

@@ -3,15 +3,18 @@ import Foundation
 @MainActor
 private final class FakeOutput: SkydiveOutput {
     var started = 0, writes = 0, clears = 0, stops = 0
-    var startOK = true, writeOK = true, clearOK = true, stopOK = true
+    var writeOK = true, clearOK = true, stopOK = true
     var ready: (@MainActor () -> Void)?
-    var ended: (@MainActor (Bool, Bool) -> Void)?
+    var ended: (@MainActor (SkydivePacket.Issue?, Bool) -> Void)?
+    var authorized: (@MainActor () -> Bool)?
 
-    func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (Bool, Bool) -> Void) -> Bool {
+    func start(authorized: @escaping @MainActor () -> Bool,
+               onListening: @escaping @MainActor () -> Void,
+               onStopped: @escaping @MainActor (SkydivePacket.Issue?, Bool) -> Void) {
         started += 1
+        self.authorized = authorized
         ready = onListening
         ended = onStopped
-        return startOK
     }
     func write(_ pcm: Data) -> Bool { writes += 1; return writeOK }
     func clearAudio() -> Bool { clears += 1; return clearOK }
@@ -100,7 +103,7 @@ struct Checks {
         issue(.stop)
         precondition(output.stops == 1 && replies[first] == .idle)
         begin()
-        staleStop?(true, true)
+        staleStop?(nil, true)
         precondition(host.state == .listening)
         time += 2.6
         host.check()
@@ -134,7 +137,7 @@ struct Checks {
         precondition(host.state == .idle)
         issue(.probe)
         begin()
-        output.ended?(true, true)
+        output.ended?(nil, true)
         precondition(host.state == .idle && replies[first] == .idle)
         begin()
         host.setEnabled(false)
@@ -142,14 +145,27 @@ struct Checks {
         host.setEnabled(true)
         time += 1
         issue(.start)
-        time += 6.1
+        let canOpen = output.authorized!
+        precondition(canOpen())
+        unlocked = false
+        precondition(!canOpen())
+        unlocked = true
+        paired.remove(first)
+        precondition(!canOpen())
+        paired.insert(first)
+        time += 14.1
+        precondition(!canOpen())
         host.check()
         output.ready?()
-        precondition(host.state == .idle && replies[first] == .failed)
-        time += 1
-        issue(.start)
-        output.ended?(false, true)
-        precondition(host.state == .idle && replies[first] == .failed)
+        precondition(host.state == .idle && replies[first] == .issue(.timedOut))
+        for failure in SkydivePacket.Issue.allCases {
+            time += 1
+            issue(.start)
+            precondition(!canOpen() && output.authorized!())
+            output.ended?(failure, true)
+            precondition(host.state == .idle && replies[first] == .issue(failure))
+            precondition(!output.authorized!())
+        }
 
         // Only the owner can mute or resume, and muting does not relinquish the route.
         begin()
@@ -227,7 +243,7 @@ struct Checks {
         issue(.probe)
         begin()
         issue(.mute)
-        output.ended?(true, true)
+        output.ended?(nil, true)
         precondition(host.state == .idle && replies[first] == .idle)
         begin()
         issue(.mute)
@@ -243,6 +259,7 @@ struct Checks {
         precondition(!budget.take(pcm, at: 0))
         precondition(budget.take(.stop, at: 0))
         for _ in 0..<13 { budget.delivered() }
+        for failure in SkydivePacket.Issue.allCases { precondition(!budget.take(.issue(failure), at: 0)) }
         precondition(!budget.take(.listening, at: 0))
         precondition(!budget.take(.muted, at: 0))
         for packet in [SkydivePacket.mute, .resume] {

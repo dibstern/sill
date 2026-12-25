@@ -130,6 +130,18 @@ if [ ! -f "$icon_out/compiled/Assets.car" ] || [ ! -f "$icon_out/compiled/AppIco
 fi
 cp "$icon_out/compiled/Assets.car" "$icon_out/compiled/AppIcon.icns" "$stage/Contents/Resources/"
 
+# Personal releases carry their update tools inside the signed resources. The running
+# copy verifies and signs a candidate without importing any code from the download.
+if [[ "${SILL_VOICE_PREVIEW:-}" =~ ^[1-9][0-9]*$ && "$release" = 0 ]]; then
+    tools="$stage/Contents/Resources/PersonalUpdate"
+    mkdir -p "$tools"
+    cp Scripts/{voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py,voice_release.py,voice_update.py,Renew-Voice.command} "$tools/"
+    printf '%s\n' "$SILL_VOICE_PREVIEW" > "$tools/PREVIEW"
+    for size in 57 512; do
+        sips -z "$size" "$size" Packaging/AppIcon.icon/Assets/Voice.png --out "$tools/Voice${size}.png"
+    done
+fi
+
 # SILL_SIGN_IDENTITY (a name, part of one, or a SHA-1 hash), else the first Apple Development
 # identity in the keychain, by its SHA-1 hash: codesign refuses a name that two valid
 # certificates share, as they do after an early renewal until the old one expires. Either of them

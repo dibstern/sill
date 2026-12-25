@@ -185,6 +185,26 @@ def verify_ipa(ipa, scratch, team, identity, udid):
     return app
 
 
+PERSONAL = Path.home() / "Library/Application Support/Sill Voice/Personal Updates"
+
+
+def private_folder():
+    PERSONAL.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(not PERSONAL.is_symlink() and PERSONAL.stat().st_uid == os.getuid()
+            and not PERSONAL.stat().st_mode & 0o077, "Your personal update folder must be private.")
+
+
+def remember(mac, dist, udid):
+    # Save selectors, never private keys or passwords. Only after an installation.
+    private_folder()
+    receipt = dict(team=mac.team, mac=mac.fingerprint, distribution=dist.fingerprint if dist else None,
+                   udid=udid)
+    with tempfile.NamedTemporaryFile(dir=PERSONAL, delete=False) as temp:
+        temp.write(json.dumps(receipt).encode())
+    os.replace(temp.name, PERSONAL / "signing.json")
+    print("Saved this team, phone and signing choices for Check for Updates. Keys stay in Keychain.")
+
+
 def main():
     check_inputs()
     valid = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
@@ -205,6 +225,8 @@ def main():
         udid = json.loads(state.read_bytes())["udid"]
         app = export(out, scratch, mac.team, dist, udid)
         run(sys.executable, "-I", "-B", HELPER, "install", state, scratch / "profile.plist", app)
+        if udid:
+            remember(mac, dist, udid)
         run("open", out)
         if udid and sys.stdin.isatty():
             print("\nOptional renewal for this phone and build. A Mac login agent keeps a private "

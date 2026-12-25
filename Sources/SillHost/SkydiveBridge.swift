@@ -3,14 +3,103 @@ import ApplicationServices
 import AVFAudio
 import AudioToolbox
 import CoreAudio
+import Darwin
 import Foundation
 import os
+import Security
 import StreamProtocol
 
+/// On macOS 27.3 a general AX grant can cover only some applications.
+/// Look up the public target option at runtime so the Mac still builds with the 27.0 SDK.
+@MainActor
+package enum SkydiveAccess {
+    package static let bundleID = "com.openai.sky.dive"
+    private static let targetKey: String? = {
+        guard #available(macOS 27.3, *), let handle = dlopen(nil, RTLD_LAZY) else { return nil }
+        defer { dlclose(handle) }
+        guard let symbol = dlsym(handle, "kAXTrustedCheckOptionTargetBundleIdentifier") else { return nil }
+        return symbol.assumingMemoryBound(to: Unmanaged<CFString>.self).pointee.takeUnretainedValue() as String
+    }()
+
+    private static func check(prompt: Bool) -> Bool {
+        var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
+        if let targetKey { options[targetKey] = bundleID }
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    package static var granted: Bool { check(prompt: false) }
+    /// Called only by a local Mac action. A phone cannot initiate a permission request.
+    package static func request() { _ = check(prompt: true) }
+
+    static var denied: SkydivePacket.Issue {
+        if #available(macOS 27.3, *) { return .protection }
+        return .accessibility
+    }
+}
+
+/// Never accept an application path, process ID or shortcut from a voice packet. Validate
+/// OpenAI's signing team before launch and again on the running process before inspecting it.
+private enum SkydiveApp {
+    private static let requirement: SecRequirement? = {
+        let rule = #"anchor apple generic and identifier "com.openai.sky.dive" and certificate leaf[subject.OU] = "2DC432GLL2""#
+        var value: SecRequirement?
+        guard SecRequirementCreateWithString(rule as CFString, [], &value) == errSecSuccess else { return nil }
+        return value
+    }()
+
+    static func valid(_ url: URL) -> Bool {
+        var code: SecStaticCode?
+        guard let requirement, SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess,
+              let code else { return false }
+        return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    @MainActor
+    static func valid(_ app: NSRunningApplication) -> Bool {
+        var guest: SecCode?
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: app.processIdentifier)] as CFDictionary
+        guard let requirement, !app.isTerminated, app.bundleIdentifier == SkydiveAccess.bundleID,
+              SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest else { return false }
+        return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+    }
+
+    @MainActor
+    static func open(authorized: @escaping @MainActor () -> Bool) async throws -> NSRunningApplication {
+        typealias Issue = SkydivePacket.Issue
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: SkydiveAccess.bundleID)
+        if !running.isEmpty {
+            guard let app = running.first(where: { valid($0) }) else { throw Issue.unverified }
+            return app
+        }
+
+        let workspace = NSWorkspace.shared
+        let chat = workspace.urlForApplication(withBundleIdentifier: "com.openai.chat")
+            ?? URL(fileURLWithPath: "/Applications/ChatGPT.app")
+        let embedded = chat.appendingPathComponent("Contents/Resources/Skydive.app")
+        let candidates = [embedded, workspace.urlForApplication(withBundleIdentifier: SkydiveAccess.bundleID)]
+            .compactMap { $0 }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !candidates.isEmpty else { throw Issue.installation }
+        let candidate = await Task.detached(priority: .userInitiated) {
+            candidates.first(where: { SkydiveApp.valid($0) })
+        }.value
+        try Task.checkCancellation()
+        guard let candidate else { throw Issue.unverified }
+        guard authorized() else { throw Issue.timedOut }
+        guard SkydiveAccess.granted else { throw SkydiveAccess.denied }
+        let config = NSWorkspace.OpenConfiguration()
+        config.promptsUserIfNeeded = false
+        let app = try await workspace.openApplication(at: candidate, configuration: config)
+        try Task.checkCancellation()
+        guard valid(app) else { throw Issue.unverified }
+        return app
+    }
+}
+
 /// One locally authorized, authenticated session at a time. The caller owns disconnect, lock and
-/// packet deadlines. No action here opens an app, accepts an AX prompt, or changes the Mac's output.
+/// packet deadlines. A start can reveal Skydive, but never grants permissions or changes Mac playback.
 @MainActor
 final class SkydiveBridge {
+    private typealias Issue = SkydivePacket.Issue
     private var route: VoiceRoute?
     private var application: NSRunningApplication?
     private var observation: Task<Void, Never>?
@@ -18,62 +107,97 @@ final class SkydiveBridge {
     private var requested = false
     private var sawActivation = false
 
-    func start(onListening: @escaping @MainActor () -> Void,
-               onStopped: @escaping @MainActor (_ manual: Bool, _ clean: Bool) -> Void) -> Bool {
-        guard route == nil, AXIsProcessTrusted(),
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.sky.dive").first,
-              !app.isTerminated, Launcher.read(app.processIdentifier)?.state == .muted,
-              let output = VoiceRoute() else { return false }
-        route = output
-        application = app
-        let pid = app.processIdentifier
+    func start(authorized: @escaping @MainActor () -> Bool,
+               onListening: @escaping @MainActor () -> Void,
+               onStopped: @escaping @MainActor (SkydivePacket.Issue?, Bool) -> Void) {
         observation = Task { @MainActor [weak self] in
-            // Selecting the default input is asynchronous. Never press Speak until it is confirmed.
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(80))
-                guard !Task.isCancelled, let self, self.route === output else { return }
-                guard !app.isTerminated, ContinuousClock.now < deadline else {
-                    onStopped(false, self.stop())
-                    return
-                }
-                guard output.valid else { continue }
-                guard let button = Launcher.read(pid), button.state == .muted else {
-                    onStopped(false, self.stop())
-                    return
-                }
-                self.requested = true
-                guard button.press() else {
-                    onStopped(false, self.stop())
-                    return
-                }
-                break
-            }
-
-            while !Task.isCancelled {
-                let state = await Task.detached(priority: .utility) { Launcher.read(pid)?.state }.value
-                guard !Task.isCancelled, let self, self.route === output else { return }
-                guard !app.isTerminated, output.valid, let state else {
-                    onStopped(false, self.stop())
-                    return
-                }
-                if state != .muted { self.sawActivation = true }
-                if state == .live {
-                    if !self.listening {
-                        self.listening = true
-                        onListening()
+            guard let self, !Task.isCancelled else { return }
+            do {
+                let app = try await self.prepare(authorized)
+                let deadline = ContinuousClock.now + .seconds(5)
+                while !Task.isCancelled {
+                    let pid = app.processIdentifier
+                    let state = await Task.detached(priority: .utility) { Launcher.read(pid)?.state }.value
+                    try Task.checkCancellation()
+                    guard !app.isTerminated else { throw Issue.launch }
+                    guard self.route?.valid == true else { throw Issue.audioRoute }
+                    guard let state else {
+                        // A transient AX gap is possible while Speak changes to the listening UI.
+                        // Never re-press Speak. Once live, loss of observation stops immediately.
+                        guard !self.listening, ContinuousClock.now < deadline else { throw Issue.confirmation }
+                        try await Task.sleep(for: .milliseconds(120))
+                        continue
                     }
-                } else if self.listening || ContinuousClock.now >= deadline {
-                    // A manual mute is authoritative. Never try to re-arm it.
-                    let manual = self.listening && state == .muted
-                    let stopped = self.stop()
-                    onStopped(manual, stopped)
-                    return
+                    if state != .muted { self.sawActivation = true }
+                    if state == .live {
+                        if !self.listening {
+                            guard authorized() else { throw Issue.timedOut }
+                            self.listening = true
+                            onListening()
+                        }
+                    } else if self.listening || ContinuousClock.now >= deadline {
+                        let manual = self.listening && state == .muted
+                        onStopped(manual ? nil : .confirmation, self.stop())
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(self.listening ? 350 : 120))
                 }
-                try? await Task.sleep(for: .milliseconds(self.listening ? 350 : 120))
+            } catch {
+                guard !Task.isCancelled else { return }
+                onStopped((error as? Issue) ?? .launch, self.stop())
             }
         }
-        return true
+    }
+
+    private func prepare(_ authorized: @escaping @MainActor () -> Bool) async throws -> NSRunningApplication {
+        try Task.checkCancellation()
+        guard authorized() else { throw Issue.timedOut }
+        guard SkydiveAccess.granted else { throw SkydiveAccess.denied }
+        guard VoiceRoute.hasBlackHole else { throw Issue.blackHole }
+        let app = try await SkydiveApp.open(authorized: authorized)
+        try Task.checkCancellation()
+        application = app
+        let pid = app.processIdentifier
+        let start = ContinuousClock.now
+        var reveal = Launcher.Reveal()
+        while true {
+            try Task.checkCancellation()
+            guard authorized() else { throw Issue.timedOut }
+            guard !app.isTerminated else { throw Issue.launch }
+            guard SkydiveAccess.granted else { throw SkydiveAccess.denied }
+            let scan = Launcher.inspect(pid)
+            if scan.denied { throw SkydiveAccess.denied }
+            if let button = scan.control {
+                guard button.state == .muted else { throw Issue.alreadyActive }
+                break
+            }
+            let elapsed = start.duration(to: .now)
+            guard elapsed < .seconds(4) else { throw Issue.launcher }
+            if reveal.shouldOpen(missing: scan.missing, ready: app.isFinishedLaunching, elapsed: elapsed) {
+                guard authorized(), SkydiveAccess.granted, SkydiveApp.valid(app), Launcher.reveal() else {
+                    throw Issue.launcher
+                }
+            }
+            try await Task.sleep(for: .milliseconds(140))
+        }
+
+        guard authorized(), !app.isTerminated, let output = VoiceRoute() else { throw Issue.audioRoute }
+        route = output
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !output.valid {
+            guard ContinuousClock.now < deadline else { throw Issue.audioRoute }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+
+        // Refetch immediately before pressing. Never take over an existing voice session.
+        guard authorized(), !app.isTerminated, SkydiveApp.valid(app) else { throw Issue.launch }
+        guard SkydiveAccess.granted else { throw SkydiveAccess.denied }
+        guard let button = Launcher.read(pid) else { throw Issue.launcher }
+        guard button.state == .muted else { throw Issue.alreadyActive }
+        guard authorized(), output.valid else { throw Issue.audioRoute }
+        requested = true
+        guard button.press() else { throw Issue.press }
+        return app
     }
 
     func write(_ pcm: Data) -> Bool {
@@ -94,7 +218,7 @@ final class SkydiveBridge {
     func stop() -> Bool {
         observation?.cancel()
         observation = nil
-        guard let route else { return true }
+        guard let route else { application = nil; return true }
         route.silence()
         self.route = nil
         defer {
@@ -123,8 +247,8 @@ final class SkydiveBridge {
     }
 }
 
-/// Only inspect the Skydive launcher's own accessible buttons. Limit both tree size and AX waits
-/// so a hung launcher can't stall the host indefinitely. A changed title or unknown state fails shut.
+/// Inspect only the verified Skydive process, never the foreground app. Limit both
+/// tree size and AX waits. A changed title, unreadable tree or unknown state fails shut.
 private struct Launcher {
     enum State: Sendable { case muted, connecting, live }
     let state: State
@@ -134,20 +258,64 @@ private struct Launcher {
         AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }
 
-    static func read(_ pid: pid_t) -> Launcher? {
-        guard AXIsProcessTrusted() else { return nil }
+    /// Allow a cold launch to settle. The default Control-Space shortcut toggles visibility,
+    /// so send it at most once and only after repeated successful empty window reads.
+    struct Reveal {
+        private var sent = false
+        private var missingCount = 0
+
+        mutating func shouldOpen(missing: Bool, ready: Bool, elapsed: Duration) -> Bool {
+            missingCount = missing && ready ? missingCount + 1 : 0
+            guard !sent, missingCount >= 2, elapsed >= .milliseconds(450) else { return false }
+            sent = true
+            return true
+        }
+    }
+
+    static func reveal() -> Bool {
+        guard CGPreflightPostEventAccess(),
+              let press = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true),
+              let release = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: false) else { return false }
+        press.flags = .maskControl
+        release.flags = .maskControl
+        press.post(tap: .cghidEventTap)
+        release.post(tap: .cghidEventTap)
+        return true
+    }
+
+    struct Scan {
+        var control: Launcher?
+        var denied = false
+        var missing = false
+    }
+
+    static func read(_ pid: pid_t) -> Launcher? { inspect(pid).control }
+
+    static func inspect(_ pid: pid_t) -> Scan {
         let end = ContinuousClock.now + .milliseconds(180)
+        var denied = false
+        var incomplete = false
         func value(_ item: AXUIElement, _ name: String) -> CFTypeRef? {
             guard ContinuousClock.now < end else { return nil }
             var result: CFTypeRef?
-            return AXUIElementCopyAttributeValue(item, name as CFString, &result) == .success ? result : nil
+            let status = AXUIElementCopyAttributeValue(item, name as CFString, &result)
+            if status == .apiDisabled { denied = true }
+            if status != .success && status != .noValue && status != .attributeUnsupported { incomplete = true }
+            return status == .success ? result : nil
         }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
-        guard let windows = value(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        guard let windows = value(app, kAXWindowsAttribute) as? [AXUIElement] else {
+            return Scan(denied: denied)
+        }
+        var canReveal = windows.count <= 32
         for window in windows.prefix(32) {
             AXUIElementSetMessagingTimeout(window, 0.1)
+            // An untitled overlay can outlive the launcher. A real AX failure, unlike
+            // an absent title, still suppresses the shortcut.
             guard value(window, kAXTitleAttribute) as? String == "Skydive Launcher" else { continue }
+            if value(window, kAXMinimizedAttribute) as? Bool == true { continue }
+            canReveal = false
             var queue = [window]
             var index = 0
             while index < queue.count && ContinuousClock.now < end {
@@ -157,9 +325,9 @@ private struct Launcher {
                 if value(node, kAXRoleAttribute) as? String == kAXButtonRole {
                     for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
                         switch value(node, key) as? String {
-                        case "Mute microphone": return Launcher(state: .live, button: node)
-                        case "Cancel voice connection": return Launcher(state: .connecting, button: node)
-                        case "Unmute microphone", "Speak to Skydive": return Launcher(state: .muted, button: node)
+                        case "Mute microphone": return Scan(control: Launcher(state: .live, button: node))
+                        case "Cancel voice connection": return Scan(control: Launcher(state: .connecting, button: node))
+                        case "Unmute microphone", "Speak to Skydive": return Scan(control: Launcher(state: .muted, button: node))
                         default: break
                         }
                     }
@@ -169,7 +337,7 @@ private struct Launcher {
                 }
             }
         }
-        return nil
+        return Scan(denied: denied, missing: canReveal && !denied && !incomplete && ContinuousClock.now < end)
     }
 }
 
@@ -201,6 +369,8 @@ private final class VoiceRoute {
         }
         return status == noErr && id != kAudioObjectUnknown ? id : nil
     }
+
+    static var hasBlackHole: Bool { deviceID(blackHoleOnly: true) != nil }
 
     private static func select(_ input: AudioDeviceID) -> Bool {
         var address = system(kAudioHardwarePropertyDefaultInputDevice)

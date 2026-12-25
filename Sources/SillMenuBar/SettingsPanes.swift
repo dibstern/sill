@@ -173,6 +173,8 @@ private struct GeneralPane: View {
                          removableVolumes: model.permissions.removableVolumes)
             if let preview = previewUpdates {
                 UpdatesSection(pane: preview, automatic: .constant(true))
+            } else if model.personal.available && !model.synthetic {
+                PersonalUpdatesSection(updater: model.personal)
             } else {
                 UpdatesSection(pane: model.updates.pane, install: model.updater.pane, installAvailable: model.updater.available,
                                automatic: $settings.updateCheck, autoSwitch: model.updater.automaticSwitch,
@@ -944,10 +946,14 @@ private struct PermissionsPane: View {
                               button: model.settings.askedScreenRecording ? "Open System Settings…" : "Allow…") {
                     permissions.requestScreenRecording()
                 }
-                PermissionRow(title: "Accessibility", allowed: permissions.accessibility,
+                PermissionRow(title: PermissionsModel.usesOverride ? "System & App Protection Override" : "Accessibility",
+                              allowed: permissions.accessibility,
                               explanation: "Lets your iPhone or iPad click, scroll and type on this Mac, and lets Sill Voice move and size the window it streams, and move windows off the Virtual Desktop and back.",
                               button: model.settings.askedAccessibility ? "Open System Settings…" : "Allow…") {
                     permissions.requestAccessibility()
+                }
+                if PermissionsModel.usesOverride {
+                    Footnote("For voice, add Sill Voice with + under System & App Protection Override and choose Skydive. You can allow other apps individually as needed.")
                 }
                 // Run 9 of PR #400 (AGENT-RULES rule 16): Silence this Mac's speakers too's, where it is offered (14.2 on).
                 if DarkenPolicy.Speakers.offered(permissions.systemAudio) {

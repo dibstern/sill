@@ -176,7 +176,8 @@ final class StreamClient: ObservableObject {
     /// The Macs this device paired with (SavedMacs), persisted in `SavedMacs.defaultsKey`.
     @Published var savedMacs: [SavedMac] = [] {
         didSet {
-            if let id = session?.macID, savedMac(id) == nil { skydiveVoice.detach() }
+            if let id = session?.macID, savedMac(id) == nil { detachSessionFeatures() }
+            if let offer = voiceUpdateOffer, !voiceUpdateTrusted(offer) { clearVoiceUpdate() }
         }
     }
     /// Custom group names assigned to saved Macs (ConnectionList), persisted in `ConnectionList.groupsKey`.
@@ -479,6 +480,17 @@ final class StreamClient: ObservableObject {
     var soundAcrossMove: Bool?
     /// The paired Mac’s opt-in Skydive microphone. Never part of a recording.
     let skydiveVoice = SkydiveVoice()
+
+    // Only a hint on this authenticated session. No update URL goes in defaults or the clipboard.
+    @Published private(set) var voiceUpdateOffer: VoiceUpdateOffer?
+    @Published private(set) var voiceUpdateDismissed = false
+    @Published private(set) var voiceUpdateNeedsPage = false
+    private var voiceUpdateTimeout: DispatchWorkItem?
+
+    private func detachSessionFeatures() {
+        skydiveVoice.detach()
+        clearVoiceUpdate()
+    }
 
     /// The sound's output: its queue, the playout, the decoder and the engine. The panel's refresh is
     /// this device's screen's, as the viewport reads it (`screenMaximumFPS`: the scene's screen, not
@@ -869,7 +881,11 @@ final class StreamClient: ObservableObject {
         /// The endpoint dialed (the DEBUG move and path tests start from it).
         var endpoint: NWEndpoint? = nil
     }
-    var session: Session?
+    var session: Session? {
+        didSet {
+            if oldValue?.macID != session?.macID { clearVoiceUpdate() }
+        }
+    }
 
     /// The row a session at home was dialed from.
     struct HomeRow: Equatable {
@@ -1120,7 +1136,7 @@ final class StreamClient: ObservableObject {
     var connection: NWConnection? {
         get { link.connection }
         set {
-            if link.connection !== newValue { skydiveVoice.detach() }
+            if link.connection !== newValue { detachSessionFeatures() }
             link.connection = newValue
         }
     }
@@ -2929,7 +2945,7 @@ final class StreamClient: ObservableObject {
         // From here `c` is the session's: the old connection's pings and one-second windows stop at
         // their next turn, since each checks that it is still `connection`, and its read loop goes on
         // only until the fence's pong (`deliver`), or stops at once without a fence.
-        skydiveVoice.detach()   // Voice belongs only to the authenticated socket that accepted it.
+        detachSessionFeatures()   // Voice belongs only to the authenticated socket that accepted it.
         let reconnected = sessionDead
         let fenced = kind != .toWifi && !reconnected
         if fenced {
@@ -3317,6 +3333,7 @@ final class StreamClient: ObservableObject {
     private func sessionWaiting(_ c: NWConnection) {
         DispatchQueue.main.async {
             guard self.connected, self.connection === c, !self.pathSignals.waiting else { return }
+            self.clearVoiceUpdate()
             self.skydiveVoice.stop()
             self.pathSignals.waiting = true
             #if DEBUG
@@ -3705,7 +3722,7 @@ final class StreamClient: ObservableObject {
     /// meanwhile the stream screen stays, and a second tap does nothing. A Mac from before kind 44 skips
     /// the ask: its picture is the keyframe kept, 300 ms later.
     func disconnect() {
-        skydiveVoice.detach()
+        detachSessionFeatures()
         guard freshPictureWait == nil else { return }
         switch freshPictureOnLeaving() {
         case .stored:
@@ -3851,7 +3868,7 @@ final class StreamClient: ObservableObject {
         if let released = link.release(c) { fenceEnded(c, released, why: "the direct connection closed") }
         DispatchQueue.main.async {
             guard self.connection === c else { return }   // stale callback from a connection we already replaced
-            self.skydiveVoice.detach()
+            self.detachSessionFeatures()
             // A Disconnect waiting for its keyframe: the person's leave stands, with no reconnect.
             if self.freshPictureWait != nil { self.finishDisconnect(); return }
             // A move carries the session on (`rescue`), not when this device closed the connection
@@ -4683,6 +4700,13 @@ final class StreamClient: ObservableObject {
     /// Mac has read everything sent there; the network connection brings all the rest.
     private func deliver(_ header: StreamHeader, _ data: Data, from c: NWConnection) {
         if c === connection {
+            if header.kind == .voiceUpdate {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.connection === c else { return }
+                    self.receiveVoiceUpdate(data, from: c)
+                }
+                return
+            }
             if header.kind == .skydiveVoice {
                 guard let packet = SkydivePacket(payload: data) else { return }
                 DispatchQueue.main.async { [weak self] in
@@ -4785,7 +4809,7 @@ final class StreamClient: ObservableObject {
                    let from, let id = self.session?.macID, let mac = self.savedMac(id) {
                     self.skydiveVoice.attach(from, mac: mac)
                 } else {
-                    self.skydiveVoice.detach()
+                    self.detachSessionFeatures()
                 }
                 if self.lockView != view { self.lockView = view }
                 self.lockShadeChanged(LockedMac.shade(self.lockShade, list: why, view: view))
@@ -4954,7 +4978,7 @@ final class StreamClient: ObservableObject {
             let from = connection
             DispatchQueue.main.async {
                 guard self.connection === from else { return }
-                self.skydiveVoice.detach()
+                self.detachSessionFeatures()
                 self.goodbye = goodbye
             }
         case .clipboard:
@@ -4990,6 +5014,68 @@ final class StreamClient: ObservableObject {
             }
         default:
             break // client → host kinds, and anything a newer host invents
+        }
+    }
+
+    // MARK: - Personal iPhone update offer (main thread)
+
+    private func voiceUpdateTrusted(_ offer: VoiceUpdateOffer) -> Bool {
+        guard connected, sessionListed, !sessionDead, !macLocked, !lockView,
+              freshPictureWait == nil, goodbye == nil, let c = connection, c.state == .ready,
+              let id = session?.macID, let pin = savedMac(id)?.fingerprintData,
+              RemoteTLS.negotiatedALPN(c) == RemoteTLS.sessionALPN,
+              RemoteTLS.peerFingerprint(c) == pin else { return false }
+        // A renamed node may advertise only numeric addresses. When the Mac signs a
+        // MagicDNS address in this session, the installer must be on that same host.
+        if let verified = macInfoVerified, verified.fingerprint == pin {
+            let names = verified.info.addresses.filter { $0.kind == "vpn" }.map { $0.host.lowercased() }
+            if !offer.matchesKnownHost(names) { return false }
+        }
+        return true
+    }
+
+    private func receiveVoiceUpdate(_ data: Data, from c: NWConnection) {
+        guard connection === c else { return }
+        let now = Date().timeIntervalSince1970
+        guard let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              let offer = VoiceUpdateOffer(data, from: ObjectIdentifier(c), installed: installed, now: now),
+              voiceUpdateTrusted(offer) else { clearVoiceUpdate(); return }
+        if let old = voiceUpdateOffer, offer.repeats(old) { return }
+        clearVoiceUpdate()
+        voiceUpdateOffer = offer
+        let expiry = DispatchWorkItem { [weak self, id = offer.id] in
+            guard self?.voiceUpdateOffer?.id == id else { return }
+            self?.clearVoiceUpdate()
+        }
+        voiceUpdateTimeout = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(900, offer.expires - now), execute: expiry)
+    }
+
+    private func clearVoiceUpdate() {
+        guard voiceUpdateOffer != nil else { return }
+        voiceUpdateTimeout?.cancel()
+        voiceUpdateTimeout = nil
+        voiceUpdateOffer = nil
+        voiceUpdateDismissed = false
+        voiceUpdateNeedsPage = false
+    }
+
+    func dismissVoiceUpdate(_ id: UUID) {
+        if voiceUpdateOffer?.id == id { voiceUpdateDismissed = true }
+    }
+
+    /// The only URL handoff. A rejected installation offers a second, explicit
+    /// tap for the private page, and a late callback never affects another offer.
+    @MainActor func openVoiceUpdate(_ id: UUID, web: Bool) {
+        guard let offer = voiceUpdateOffer, offer.id == id else { return }
+        guard voiceUpdateTrusted(offer), let c = connection,
+              let url = offer.destination(web: web, from: ObjectIdentifier(c), now: Date().timeIntervalSince1970)
+        else { clearVoiceUpdate(); return }
+        noteAction()
+        skydiveVoice.stop()
+        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+            guard let self, self.voiceUpdateOffer?.id == id, !opened else { return }
+            self.voiceUpdateNeedsPage = true
         }
     }
 

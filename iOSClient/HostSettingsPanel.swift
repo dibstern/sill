@@ -620,6 +620,9 @@ struct HostSettingsPanel: View {
     /// Mac's adds its group here (a `Rows` and its `Footnote`).
     @ViewBuilder private var macPart: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let offer = client.voiceUpdateOffer {
+                VoiceUpdateRows(client: client, id: offer.id, build: offer.build, host: offer.host)
+            }
             if let state = client.settings.host, let shown = client.settings.displayed {
                 if state.softwareEncoder {
                     // Neither a restart nor a return is promised: hosts before 2026-09-25 keep the
@@ -1796,6 +1799,35 @@ struct HostSettingsPanel: View {
 }
 
 // MARK: - Rows
+
+/// The website is available even if iOS accepted the scheme but showed no installer.
+private struct VoiceUpdateRows: View {
+    @ObservedObject var client: StreamClient
+    let id: UUID
+    let build: String
+    let host: String
+
+    var body: some View {
+        Rows {
+            Button { client.openVoiceUpdate(id, web: false) } label: {
+                Label("Update Sill Voice to build \(build)", systemImage: "arrow.down.circle")
+                    .rowFrame()
+                    .contentShape(Rectangle())
+            }
+            RowDivider()
+            Button { client.openVoiceUpdate(id, web: true) } label: {
+                Label("Open private install page", systemImage: "safari")
+                    .rowFrame()
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Palette.accent)
+        Footnote(text: client.voiceUpdateNeedsPage
+                 ? "iOS couldn’t open the installer. Keep Tailscale connected and use the private install page on \(host)."
+                 : "Keep Tailscale connected to \(host) and confirm installation. Updating may interrupt this session.")
+    }
+}
 
 /// An inset group of rows on the drawer's control colour.
 private struct Rows<Content: View>: View {

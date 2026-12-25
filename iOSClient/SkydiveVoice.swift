@@ -85,7 +85,7 @@ final class SkydiveVoice: ObservableObject {
     func toggle() {
         if phase == .hidden {
             if hostDisabled {
-                warning = "Disconnect all Sill Voice devices, then choose Allow Skydive Voice in the Mac’s waveform menu. Open Skydive on the unlocked Mac and reconnect."
+                warning = "Disconnect all Sill Voice devices, then choose Allow Skydive Voice in the Mac’s waveform menu. Leave the Mac unlocked and reconnect."
             } else {
                 warning = "Voice needs a paired, unlocked Mac running this version of Sill Voice. Enable Allow Skydive Voice on the Mac while disconnected, then reconnect."
             }
@@ -115,7 +115,7 @@ final class SkydiveVoice: ObservableObject {
         guard peer?.state == .ready else { reset(.ready); return }
         phase = .starting
         send(.start)
-        expire(.starting, after: 9)
+        expire(.starting, after: 17)
     }
 
     func stop() {
@@ -151,6 +151,11 @@ final class SkydiveVoice: ObservableObject {
             // A host can acknowledge a tap. It can never turn on the microphone on its own.
             guard phase.canCapture, scene == .active else { return }
             capture()
+        case .issue(let reason):
+            guard phase.active else { return }
+            let show = phase != .stopping || reason == .checkMicrophone
+            reset(.ready)
+            if show { warning = Self.explain(reason) }
         case .idle, .failed, .busy:
             guard phase != .hidden else { return }
             let hadTurn = phase.active && phase != .stopping
@@ -158,9 +163,40 @@ final class SkydiveVoice: ObservableObject {
             if hadTurn && packet == .busy {
                 warning = "Another device is using Skydive."
             } else if hadTurn && packet == .failed {
-                warning = "Open Skydive with its launcher visible and microphone idle. Check BlackHole 2ch and Sill Voice’s Accessibility permission on the Mac."
+                warning = "The voice connection stopped. Keep both devices connected and try again. Update Sill Voice on both devices for detailed diagnostics."
             }
         case .probe, .start, .stop, .pcm, .mute, .resume: break
+        }
+    }
+
+    private static func explain(_ issue: SkydivePacket.Issue) -> String {
+        switch issue {
+        case .protection:
+            return "On your Mac, go to System Settings → Privacy & Security → System & App Protection Override. Add Sill Voice with + and allow it to control Skydive. Try again."
+        case .accessibility:
+            return "On your Mac, go to System Settings → Privacy & Security → Accessibility and enable Sill Voice. Use + to add it if needed."
+        case .installation:
+            return "Couldn’t find Skydive. Open ChatGPT on your Mac, select Skydive in the sidebar and finish setup."
+        case .unverified:
+            return "Couldn’t verify Skydive’s OpenAI signature. Update the official ChatGPT app on your Mac before trying again."
+        case .launch:
+            return "Couldn’t open Skydive or it quit. Start it from ChatGPT on your Mac and try again."
+        case .launcher:
+            return "Couldn’t find Skydive’s voice control. Show Skydive on the current desktop using its shortcut (usually Control-Space). Check your launcher language is English."
+        case .alreadyActive:
+            return "Skydive is already listening or connecting on the Mac. Mute it there first so Sill Voice can start with the iPhone microphone."
+        case .blackHole:
+            return "The Mac can’t find the BlackHole 2ch audio device. Install or enable the 2-channel driver, then try again."
+        case .audioRoute:
+            return "The Mac could not route audio through BlackHole 2ch. Close other audio sessions and check that the driver is available in Sound → Input."
+        case .press:
+            return "Skydive’s voice button did not respond. Check the launcher and grant Sill Voice control of Skydive on your Mac."
+        case .confirmation:
+            return "Skydive didn’t confirm listening. Check its Mac microphone permission, use the system default input in Skydive and finish any ChatGPT setup prompts."
+        case .checkMicrophone:
+            return "Phone audio stopped. Check that Skydive is muted on the Mac before restoring Sound → Input. Disconnect all devices, then switch Allow Skydive Voice off and back on."
+        case .timedOut:
+            return "Skydive took too long to start. Check ChatGPT on your Mac for setup prompts and try again."
         }
     }
 
