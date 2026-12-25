@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 // H2 (docs/iphone-portrait-plan.md): iOSClient/PhonePortraitLayout.swift on its own, the rectangles of
 // a phone held upright. The plan's two tables pinned phone by phone (the layout, then the keyboard:
 // row 1 clear of it on every phone, and on the Duo's outer display up to a 326 pt keyboard; and the
@@ -8,7 +9,9 @@
 // under 120 pt, the trackpad's span, the ruler, the drawer across row 1, the dim (Settings, a panel under row 1
 // until 2026-11-18, covers the whole screen now: Tests/checks/settings-pane).
 //   swiftc -O iOSClient/PhonePortraitLayout.swift Tests/checks/phone-portrait/main.swift -o .build/checks/phone-portrait/check && .build/checks/phone-portrait/check
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 typealias L = PhonePortraitLayout
@@ -308,7 +311,8 @@ for w in 300...599 {
 
         dimRule.expect(l.dim.count == 2 && l.dim[0] == CGRect(x: 0, y: 0, width: W, height: l.row1.minY)
                        && l.dim[1] == CGRect(x: 0, y: l.row1.maxY, width: W, height: H - l.row1.maxY)
-                       && !l.dim.contains { $0.intersects(l.row1) }, size)
+                       // Linux Foundation counts touching edges as intersecting. No area may overlap.
+                       && !l.dim.contains { !$0.intersection(l.row1).isEmpty }, size)
 
         menusRule.expect(near(l.menus.minX, b[4].minX) && near(l.menus.width, b[4].width) && l.menus.height == 50
                          && near(l.menus.midY, l.strip.midY) && l.stripBesideMenus.minX == l.strip.minX
@@ -743,6 +747,51 @@ for keyboard: CGFloat in [233, 301, 310, 320] {
 }
 for rule in largerRules {
     check("Larger Picture grid (\(largerSizes) layouts): \(rule.name)" + (rule.firstFailure.map { " — first failure at \($0)" } ?? ""), rule.firstFailure == nil)
+}
+
+// The voice controls use row 1 even with Larger Picture and Hide Thumbnails While Typing.
+// Exercise both sides of each breakpoint as well as the Duo's inner and outer displays.
+func voiceBarFits(width: CGFloat, menus: Bool, phone: Bool) -> Bool {
+    let row = width - 28
+    let bar: PortraitVoiceBar
+    let aa, available: CGFloat
+    if phone {
+        let occupied: CGFloat
+        let layout = L(size: CGSize(width: width, height: 810), keyboard: menus ? 300 : nil)
+        bar = PortraitVoiceBar(phone: layout, menus: menus)
+        let slot = bar.button + bar.gap
+        if let scroll = bar.scrollWidth {
+            guard scroll >= 44, width < (menus ? 366 : 320) else { return false }
+            occupied = scroll + 5 * slot
+            aa = scroll + bar.gap + bar.button / 2
+        } else {
+            occupied = (menus ? 8 : 7) * slot - bar.gap
+            aa = (menus ? 2 : 1) * slot + bar.button / 2
+        }
+        available = occupied
+        guard occupied <= width + 0.01, occupied >= row - 0.01 else { return false }
+    } else {
+        let thumb: CGFloat = width >= 600 ? 108 : 96
+        bar = PortraitVoiceBar(boardWidth: row, preferred: width >= 600 ? 64 : 56,
+                               thumbnail: thumb, menus: menus)
+        let slot = bar.button + bar.gap
+        if bar.stackStrip {
+            guard near(6 * slot - bar.gap, row), row - 56 - bar.gap >= thumb else { return false }
+        } else {
+            guard row - (menus ? 7 : 6) * slot >= thumb - 0.01 else { return false }
+        }
+        aa = row - 4 * slot - bar.button / 2
+        available = row
+    }
+    let radius = bar.rulerStep * 2 + 30
+    return bar.button >= 44 && bar.gap > 0 && bar.rulerStep > 0 && bar.rulerStep <= 36
+        && aa - radius >= -0.01 && aa + radius <= available + 0.01
+}
+for menus in [false, true] {
+    check("Phone and Duo cover: direct voice buttons and Aa ruler fit from 300–599 pt, menus=\(menus)",
+          (300...599).allSatisfy { voiceBarFits(width: CGFloat($0), menus: menus, phone: true) })
+    check("iPad and Duo inner: voice, ruler and one full thumbnail fit from 300–1024 pt, menus=\(menus)",
+          (300...1024).allSatisfy { voiceBarFits(width: CGFloat($0), menus: menus, phone: false) })
 }
 
 print("\(passes) passed, \(fails) failed")

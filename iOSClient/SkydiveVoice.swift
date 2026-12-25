@@ -7,7 +7,11 @@ import SwiftUI
 /// run on main like StreamClient. Voice goes straight to the socket that granted this turn: unlike
 /// pointer events, no audio or microphone commands can be held and replayed across a path handover.
 final class SkydiveVoice: ObservableObject {
-    enum Phase { case hidden, ready, requesting, permitted, starting, listening, stopping }
+    enum Phase {
+        case hidden, ready, requesting, permitted, starting, listening, muting, muted, resuming, stopping
+        var active: Bool { self != .hidden && self != .ready }
+        var canCapture: Bool { self == .starting || self == .resuming }
+    }
     @Published private(set) var phase: Phase = .hidden
     @Published var warning: String?
     private weak var peer: NWConnection?
@@ -15,12 +19,15 @@ final class SkydiveVoice: ObservableObject {
     private var turn = UUID()
     private var mic: SkydiveInput?
     private var lastFrame: TimeInterval = 0
+    private var lastMutedReply: TimeInterval = 0
+    private var hostDisabled = false
 
     func attach(_ connection: NWConnection, mac: SavedMac) {
         guard peer !== connection else { return }
         detach()
         guard let pin = mac.fingerprintData, RemoteTLS.negotiatedALPN(connection) == RemoteTLS.sessionALPN,
               RemoteTLS.peerFingerprint(connection) == pin else { return }
+        hostDisabled = false
         peer = connection
         send(.probe)
     }
@@ -29,6 +36,7 @@ final class SkydiveVoice: ObservableObject {
         guard peer != nil || phase != .hidden else { return }
         stop()
         peer = nil
+        hostDisabled = false
         warning = nil
         reset(.hidden)
     }
@@ -43,7 +51,47 @@ final class SkydiveVoice: ObservableObject {
         }
     }
 
+    func microphone() {
+        switch phase {
+        case .listening:
+            // Cut capture and invalidate enqueued samples before any network round trip.
+            reset(.muting)
+            send(.mute)
+            expire(.muting, after: 2.5)
+        case .muted:
+            guard scene == .active, peer?.state == .ready,
+                  AVAudioApplication.shared.recordPermission == .granted else { stop(); return }
+            turn = UUID()
+            phase = .resuming
+            send(.resume)
+            expire(.resuming, after: 3)
+        case .ready, .hidden: toggle()
+        case .requesting, .permitted, .starting, .resuming: stop()
+        case .muting, .stopping: break
+        }
+    }
+
+    private func keepMuted(_ id: UUID) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.turn == id, self.phase == .muted else { return }
+            guard self.scene == .active, self.peer?.state == .ready,
+                  ProcessInfo.processInfo.systemUptime - self.lastMutedReply < 2.7
+            else { self.stop(); return }
+            self.send(.mute)
+            self.keepMuted(id)
+        }
+    }
+
     func toggle() {
+        if phase == .hidden {
+            if hostDisabled {
+                warning = "Disconnect all Sill Voice devices, then choose Allow Skydive Voice in the Mac’s waveform menu. Open Skydive on the unlocked Mac and reconnect."
+            } else {
+                warning = "Voice needs a paired, unlocked Mac running this version of Sill Voice. Enable Allow Skydive Voice on the Mac while disconnected, then reconnect."
+            }
+            send(.probe)
+            return
+        }
         guard phase == .ready else { stop(); return }
         guard scene == .active, peer?.state == .ready else { return }
         phase = .requesting
@@ -72,7 +120,7 @@ final class SkydiveVoice: ObservableObject {
 
     func stop() {
         switch phase {
-        case .starting, .listening:
+        case .starting, .listening, .muting, .muted, .resuming:
             // Invalidate pending samples and shut down local capture before waiting for the Mac.
             reset(.stopping)
             send(.stop)
@@ -87,23 +135,32 @@ final class SkydiveVoice: ObservableObject {
         guard peer === connection else { return }
         switch packet {
         case .ready:
+            hostDisabled = false
             if phase == .hidden { phase = .ready }
         case .disabled:
+            hostDisabled = true
             reset(.hidden)
+        case .muted:
+            guard phase == .muting || phase == .muted else { return }
+            lastMutedReply = ProcessInfo.processInfo.systemUptime
+            if phase == .muting {
+                phase = .muted
+                keepMuted(turn)
+            }
         case .listening:
             // A host can acknowledge a tap. It can never turn on the microphone on its own.
-            guard phase == .starting, scene == .active else { return }
+            guard phase.canCapture, scene == .active else { return }
             capture()
         case .idle, .failed, .busy:
             guard phase != .hidden else { return }
-            let wasStarting = phase == .starting || phase == .listening
+            let hadTurn = phase.active && phase != .stopping
             reset(.ready)
-            if wasStarting && packet == .busy {
+            if hadTurn && packet == .busy {
                 warning = "Another device is using Skydive."
-            } else if wasStarting && packet == .failed {
-                warning = "Voice stopped. Check Skydive, BlackHole 2ch and Accessibility on the Mac."
+            } else if hadTurn && packet == .failed {
+                warning = "Open Skydive with its launcher visible and microphone idle. Check BlackHole 2ch and Sill Voice’s Accessibility permission on the Mac."
             }
-        case .probe, .start, .stop, .pcm: break
+        case .probe, .start, .stop, .pcm, .mute, .resume: break
         }
     }
 
@@ -122,6 +179,9 @@ final class SkydiveVoice: ObservableObject {
             case .starting:
                 self.stop()
                 self.warning = "Skydive didn’t start in time. Check the Mac and try again."
+            case .muting, .resuming:
+                self.stop()
+                self.warning = "The Mac did not confirm the change. The phone microphone is off. Update Sill Voice on both devices and retry."
             case .stopping:
                 // Without an answer we no longer know which turn this host is in.
                 self.reset(.hidden)
@@ -228,56 +288,101 @@ private final class SkydiveInput {
     deinit { close() }
 }
 
-/// A movable 44pt touch target over the picture. Its default corner is opposite the file/clipboard
-/// chip, and a drag can expose whatever is underneath without sending a tap to either the Mac or mic.
-struct SkydiveControl: View {
+/// Persistent toolbar controls. A missing grant is explained on tap, so
+/// people can discover the feature before enabling it on the Mac.
+struct SkydiveButtons: View {
     @ObservedObject var voice: SkydiveVoice
-    let landscape: Bool
-    let linkShown: Bool
+    let width: CGFloat
+    let height: CGFloat
+    let radius: CGFloat
+    let gap: CGFloat
     let noteAction: () -> Void
-    @State private var leading = false
 
-    var body: some View {
-        if voice.phase != .hidden {
-            let idle = voice.phase == .ready
-            let bottom = landscape && !linkShown
-            let label = idle ? "Start listening" : voice.phase == .stopping ? "Stopping…"
-                : voice.phase == .listening ? "Stop listening" : "Cancel start"
-            Label(label, systemImage: idle ? "mic.fill" : "stop.fill")
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 13)
-                .frame(minHeight: 44)
-                .background(idle ? Color(red: 0.02, green: 0.44, blue: 0.28)
-                            : Color(red: 0.74, green: 0.12, blue: 0.16), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.3)))
-                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                .contentShape(Capsule())
-                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
-                    withAnimation(.easeOut(duration: 0.18)) { leading = value.translation.width < 0 }
-                }.exclusively(before: TapGesture().onEnded { activate() }))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Skydive, \(label)")
-                .accessibilityHint(idle ? "Send this microphone to Skydive on the paired Mac." : "Stop sending voice.")
-                .accessibilityAction { activate() }
-                .accessibilityAction(named: "Move to the other side") { leading.toggle() }
-                .padding(8)
-                .padding(.top, linkShown ? 42 : 0)
-                .frame(maxWidth: .infinity, maxHeight: .infinity,
-                       alignment: bottom ? (leading ? .bottomLeading : .bottomTrailing)
-                                         : (leading ? .topLeading : .topTrailing))
-                .alert("Skydive", isPresented: Binding(get: { voice.warning != nil },
-                                                       set: { if !$0 { voice.warning = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: { Text(voice.warning ?? "") }
-                .onDisappear { voice.stop() }
+    private var phase: SkydiveVoice.Phase { voice.phase }
+    private var startTitle: String {
+        switch phase {
+        case .hidden, .ready: return "Start"
+        case .requesting, .permitted, .starting: return "Cancel"
+        case .stopping: return "Ending"
+        default: return "Stop"
+        }
+    }
+    private var micTitle: String {
+        switch phase {
+        case .listening: return "Mute"
+        case .muting: return "Muting"
+        case .stopping: return "Mic off"
+        case .requesting, .permitted, .starting, .resuming: return "Cancel"
+        case .muted, .hidden, .ready: return "Unmute"
         }
     }
 
-    private func activate() {
-        noteAction()
-        voice.toggle()
+    var body: some View {
+        let startColor: Color = phase == .hidden ? Palette.muted : phase.active
+            ? Color(red: 1, green: 0.46, blue: 0.44) : Color(red: 0.31, green: 0.91, blue: 0.65)
+        let micColor: Color = phase == .listening ? Color(red: 1, green: 0.46, blue: 0.44)
+            : phase == .muted || phase == .muting ? .orange : Palette.barLabel
+        HStack(spacing: gap) {
+            BarButton(open: phase.active, width: width, height: height, radius: radius,
+                      accessibilityLabel: startTitle + " Skydive", action: {
+                          noteAction()
+                          voice.toggle()
+                      }) {
+                VStack(spacing: 2) {
+                    HStack(spacing: 3) {
+                        Image(systemName: phase.active ? "stop.fill" : phase == .hidden ? "lock.fill" : "play.fill")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(startTitle).font(.system(size: 13, weight: .bold))
+                    }
+                    .frame(height: 21)
+                    Text("Skydive").font(.system(size: 11, weight: .medium))
+                }
+                .lineLimit(1).minimumScaleFactor(0.73)
+                .foregroundStyle(startColor)
+                .padding(.horizontal, 2)
+            }
+            .disabled(phase == .stopping)
+            .accessibilityHint(phase == .hidden ? "Show voice setup instructions." :
+                phase.active ? "End the voice session. Screen sharing continues." : "Start listening with this microphone.")
+
+            BarButton(open: phase == .listening || phase == .muted, width: width, height: height, radius: radius,
+                      accessibilityLabel: micTitle + " iPhone microphone", action: {
+                          noteAction()
+                          voice.microphone()
+                      }) {
+                VStack(spacing: 2) {
+                    Image(systemName: phase == .listening ? "mic.fill" : "mic.slash.fill")
+                        .font(.system(size: 19, weight: .medium))
+                        .frame(height: 21)
+                    Text(micTitle).font(.system(size: 11, weight: .medium))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .foregroundStyle(micColor)
+                .padding(.horizontal, 2)
+            }
+            .disabled(phase == .stopping || phase == .muting)
+            .accessibilityHint(phase == .hidden ? "Show voice setup instructions." :
+                phase == .ready ? "Start Skydive using this iPhone microphone." :
+                phase == .listening ? "Pause the microphone and keep Skydive connected." :
+                phase == .muted ? "Resume sending voice to Skydive." : "Cancel the pending change.")
+        }
+        .frame(width: 2 * width + gap, height: height)
+        .alert("Skydive", isPresented: Binding(get: { voice.warning != nil },
+                                               set: { if !$0 { voice.warning = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(voice.warning ?? "") }
+    }
+}
+
+/// Always keep the stop button reachable during a live turn in Full Screen.
+struct FullScreenSkydive: View {
+    @ObservedObject var voice: SkydiveVoice
+    let noteAction: () -> Void
+    var body: some View {
+        if voice.phase.active {
+            SkydiveButtons(voice: voice, width: 58, height: 50, radius: 13, gap: 5, noteAction: noteAction)
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
     }
 }

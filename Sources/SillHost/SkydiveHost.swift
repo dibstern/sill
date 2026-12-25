@@ -18,7 +18,11 @@ struct SkydiveBudget {
         case .pcm:
             guard audio >= 1, pending < 12 else { return false }
             audio -= 1
-        case .probe, .start, .stop:
+        case .probe, .start, .mute, .resume:
+            // Reserve the final control token and queue slot for Stop even on rapid toggles.
+            guard controls >= 2, pending < 17 else { return false }
+            controls -= 1
+        case .stop:
             guard controls >= 1, pending < 18 else { return false }
             controls -= 1
         default: return false   // never accept Mac responses from a phone
@@ -34,6 +38,7 @@ struct SkydiveBudget {
 protocol SkydiveOutput: AnyObject {
     func start(onListening: @escaping @MainActor () -> Void, onStopped: @escaping @MainActor (_ manual: Bool, _ clean: Bool) -> Void) -> Bool
     func write(_ pcm: Data) -> Bool
+    func clearAudio() -> Bool
     @discardableResult func stop() -> Bool
 }
 
@@ -42,7 +47,7 @@ protocol SkydiveOutput: AnyObject {
 @MainActor
 package final class SkydiveHost {
     typealias ID = ObjectIdentifier
-    package enum State: Equatable { case idle, starting, listening, checkMicrophone }
+    package enum State: Equatable { case idle, starting, listening, muted, checkMicrophone }
 
     package private(set) var enabled = false
     package private(set) var state = State.idle {
@@ -99,7 +104,9 @@ package final class SkydiveHost {
         guard peers.contains(id) else { return }
         guard available, arrivedUnlocked else {
             if owner == id { finish(.disabled) }
-            else if packet == .probe || packet == .start || packet == .stop { send(.disabled, id) }
+            else if packet == .probe || packet == .start || packet == .stop || packet == .mute || packet == .resume {
+                send(.disabled, id)
+            }
             return
         }
         let time = now()
@@ -139,6 +146,20 @@ package final class SkydiveHost {
             if !accepted, generation == attempt { finish(.failed) }
         case .stop:
             if owner == id { finish(.idle) } else { send(.idle, id) }
+        case .mute, .resume:
+            // A muted turn keeps BlackHole selected. Only the same phone can renew it
+            // (once a second) or resume. PCM never extends a muted turn's deadline.
+            guard owner == id, state == .muted || (state == .listening && packet == .mute) else { return }
+            guard time < deadline, time - arrival < 1, output.clearAudio() else { finish(.failed); return }
+            if packet == .mute {
+                state = .muted
+                deadline = arrival + 3
+                send(.muted, id)
+            } else {
+                state = .listening
+                deadline = time + 2.5
+                send(.listening, id)
+            }
         case .pcm(let bytes):
             guard owner == id, state == .listening else { return }
             guard time < deadline, time - arrival < 0.3, bytes.count == SkydivePacket.byteCount,

@@ -81,6 +81,13 @@ final class SkydiveBridge {
         return route.push(pcm)
     }
 
+    /// Discard queued speech without stopping the silent virtual input or touching Skydive.
+    func clearAudio() -> Bool {
+        guard let route else { return false }
+        route.clearAudio()
+        return listening && application?.isTerminated == false && route.valid
+    }
+
     /// Tear down phone audio before doing any AX work. If mute cannot be confirmed, keep the
     /// virtual input selected rather than accidentally giving a still-live session the room mic.
     @discardableResult
@@ -235,6 +242,7 @@ private final class VoiceRoute {
     }
 
     func push(_ data: Data) -> Bool { samples.push(data) }
+    func clearAudio() { samples.clear() }
 
     func silence() {
         output.stopHardware()
@@ -274,6 +282,16 @@ private final class VoiceSamples: @unchecked Sendable {
     deinit { scratch.deallocate() }
 
     var ready: Bool { lock.withLock { rendered } }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        values.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+        head = 0
+        count = 0
+        phase = 0
+        primed = false
+    }
 
     func push(_ data: Data) -> Bool {
         guard data.count == SkydivePacket.byteCount else { return false }

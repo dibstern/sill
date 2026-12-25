@@ -33,6 +33,19 @@ private enum OutputChecks {
         let tail = read(source, frames: 1024)
         precondition(tail[0] == 0.5 && tail[957] == 0.5 && tail[958...].allSatisfy { $0 == 0 })
 
+        // Muting with a backlog discards every old sample, including the fractional
+        // resampler state. The running output stays silent until two fresh blocks arrive.
+        let muted = VoiceSamples()
+        for _ in 1...6 { precondition(muted.push(block(-16_384))) }
+        precondition(read(muted, frames: 15).allSatisfy { $0 == -0.5 })
+        muted.clear()
+        precondition(muted.ready && read(muted, frames: 128).allSatisfy { $0 == 0 })
+        precondition(muted.push(block(16_384)))
+        precondition(read(muted, frames: 128).allSatisfy { $0 == 0 })
+        precondition(muted.push(block(0)))
+        let fresh = read(muted, frames: 960)
+        precondition(fresh[0] == 0.5 && fresh[958] == 0.5 && fresh[959] == 0.25)
+
         for rate in [24_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             let stream = VoiceSamples()
             let ramp = (0..<480).map { Int16($0 * 32).littleEndian }.withUnsafeBytes { Data($0) }

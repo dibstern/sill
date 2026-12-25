@@ -470,11 +470,9 @@ struct StreamScreen: View {
                         .position(x: geo.size.width / 2, y: room.midY)
                         .transition(.opacity)
                 }
-                // One control for every stream layout, including Full Screen and the Duo's folded poses.
-                // Its frame follows the actual picture, clear of the bar, keyboard and trackpad.
-                if fileChipAllowed, let panel = tourTargets[.stream] {
-                    SkydiveControl(voice: client.skydiveVoice, landscape: layout == .landscape,
-                                   linkShown: streamLine != nil, noteAction: client.noteAction)
+                // In Full Screen keep an active microphone reachable even with the toolbar hidden.
+                if hidden, fileChipAllowed, let panel = tourTargets[.stream] {
+                    FullScreenSkydive(voice: client.skydiveVoice, noteAction: client.noteAction)
                         .frame(width: panel.width, height: panel.height)
                         .position(x: panel.midX, y: panel.midY)
                 }
@@ -619,6 +617,10 @@ struct StreamScreen: View {
         }
         // One thing open at a time: the Aa ruler and a thumbnail's traffic lights put Settings away (both are
         // under the pane while it shows). (Opening Settings closes them, the drawer and the keyboard.)
+        .onChange(of: fileChipAllowed) { _, visible in
+            // Preserve the old microphone chip's stop-on-cover behaviour.
+            if !visible { client.skydiveVoice.stop() }
+        }
         .onChange(of: scaleOpen) { _, open in if open { closeSettings(.bar) } }
         .onChange(of: windowMenu) { _, menu in if menu != nil { closeSettings(.bar) } }
         // Full screen takes the whole screen; otherwise the bottom alone, under the home indicator, as before.
@@ -1965,9 +1967,8 @@ struct StreamScreen: View {
                        keyboardShown: $keyboardShown,
                        textScale: $textScale, scaleOpen: $scaleOpen, windowMenu: $windowMenu,
                        settingsOpen: settingsOpen,
-                       // Apps, Menus, Aa, Keyboard, Desktop, Settings, and the strip. The Mac's sound has no
-                       // button: Send Audio and Mute are the Settings panel's switches (Noah, 2026-10-27).
-                       menusFit: MacMenuButton.fits(width: width - 2 * bar.padding, buttons: 6, buttonWidth: bar.buttonWidth,
+                       // Apps, Menus, Aa, Keyboard, Skydive, phone mic, Desktop, Settings and the strip.
+                       menusFit: MacMenuButton.fits(width: width - 2 * bar.padding, buttons: 8, buttonWidth: bar.buttonWidth,
                                                     gap: bar.gap, thumbWidth: bar.thumbWidth),
                        toggleKeyboard: { overlay.toggleKeyboard() },
                        setSettings: { setSettings($0, restoreKeyboard: $1) },
@@ -2293,8 +2294,11 @@ private struct TopBar: View {
                 .allowsHitTesting(!scaleOpen)
                 .frame(width: stripWidth)
                 .tourTarget(.strip, inset: WindowStrip.tourBand(pad: metrics.thumbPad))
-            // The book pose: the fold's band, and nothing on it, between the strip and the buttons.
-            if stripWidth != nil { Spacer(minLength: 0) }
+            // In book pose the two voice buttons live on the left page, clear of the fold.
+            if stripWidth != nil {
+                skydiveButtons
+                Spacer(minLength: 0)
+            }
 
             // The Mac's menus of the streamed app, next to the thumbnails because they are the picked
             // window's app's. Only while the Mac sent some, and where the bar holds it: with none the
@@ -2321,6 +2325,8 @@ private struct TopBar: View {
                    action: { setSettings(false, false); toggleKeyboard() })
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
+
+            if stripWidth == nil { skydiveButtons }
 
             // The Desktop on the Mac's stop it shows, and with two stops or more the next at a tap
             // (DesktopDisplays): "Desktop 2", a dot per stop while the Desktop streams.
@@ -2349,6 +2355,14 @@ private struct TopBar: View {
         .background(Palette.bar.ignoresSafeArea(edges: .top))
     }
 
+    private var skydiveButtons: some View {
+        SkydiveButtons(voice: client.skydiveVoice, width: metrics.buttonWidth, height: metrics.buttonHeight,
+                       radius: 16, gap: metrics.gap, noteAction: client.noteAction)
+            .opacity(scaleOpen ? 0 : 1)
+            .allowsHitTesting(!scaleOpen)
+            .accessibilityHidden(scaleOpen)
+    }
+
     private func button(open: Bool, symbol: String, label: String, accessibilityLabel: String,
                         action: @escaping () -> Void) -> some View {
         BarButton(open: open, width: metrics.buttonWidth, height: metrics.buttonHeight,
@@ -2358,6 +2372,7 @@ private struct TopBar: View {
                     .font(.system(size: 22))
                     .foregroundStyle(open ? Palette.accent : Palette.text)
                 Text(label)
+                    .lineLimit(1).minimumScaleFactor(0.72)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(open ? Palette.accent : Palette.barLabel)
             }

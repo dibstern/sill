@@ -41,6 +41,8 @@ jobs:
           "$RUNNER_TEMP/voice-status"
           Tests/voice/run.sh
           Tests/voice-host/run.sh
+          Tests/voice-client/run.sh
+          Tests/voice-spotlight/run.sh
           Tests/voice-input/run.sh
           Tests/voice-output/run.sh
       - name: Build and check the Mac host
@@ -116,7 +118,7 @@ jobs:
           Tests/checks/version-label/run.sh
           Tests/checks/policy/run.sh
           Tests/checks/protocol/run.sh
-          for check in duo hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
+          for check in door-policy duo phone-portrait hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
             "Tests/checks/$check/run.sh"
           done
           Tests/checks/update-policy/run.sh

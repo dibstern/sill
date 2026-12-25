@@ -2,8 +2,8 @@ import Foundation
 
 @MainActor
 private final class FakeOutput: SkydiveOutput {
-    var started = 0, writes = 0, stops = 0
-    var startOK = true, writeOK = true, stopOK = true
+    var started = 0, writes = 0, clears = 0, stops = 0
+    var startOK = true, writeOK = true, clearOK = true, stopOK = true
     var ready: (@MainActor () -> Void)?
     var ended: (@MainActor (Bool, Bool) -> Void)?
 
@@ -14,6 +14,7 @@ private final class FakeOutput: SkydiveOutput {
         return startOK
     }
     func write(_ pcm: Data) -> Bool { writes += 1; return writeOK }
+    func clearAudio() -> Bool { clears += 1; return clearOK }
     func stop() -> Bool { stops += 1; return stopOK }
 }
 
@@ -149,7 +150,87 @@ struct Checks {
         issue(.start)
         output.ended?(false, true)
         precondition(host.state == .idle && replies[first] == .failed)
+
+        // Only the owner can mute or resume, and muting does not relinquish the route.
         begin()
+        let starts = output.started, stops = output.stops, writes = output.writes
+        issue(.mute, secondPhone: true)
+        precondition(host.state == .listening && output.clears == 0)
+        issue(.mute)
+        precondition(host.state == .muted && replies[first] == .muted && output.clears == 1)
+        issue(.start, secondPhone: true)
+        precondition(replies[second] == .busy)
+        issue(.resume, secondPhone: true)
+        issue(.stop, secondPhone: true)
+        issue(.start)
+        for _ in 1...5 {
+            time += 1
+            host.check()
+            issue(pcm)
+            replies[first] = nil
+            issue(.mute)
+            precondition(host.state == .muted && replies[first] == .muted)
+        }
+        precondition(output.writes == writes && output.stops == stops)
+        issue(.resume)
+        precondition(host.state == .listening && replies[first] == .listening)
+        issue(pcm)
+        precondition(output.writes == writes + 1 && output.started == starts)
+        issue(.mute)
+        issue(.stop)
+        issue(.resume)
+        precondition(host.state == .idle && replies[first] == .idle && output.stops == stops + 1)
+
+        // Audio and foreign controls do not extend muted turns. Expired turns
+        // cannot be restarted by a delayed heartbeat or a late resume.
+        for packet in [SkydivePacket.mute, .resume] {
+            begin()
+            issue(.mute)
+            time += 2
+            issue(pcm)
+            issue(.mute, secondPhone: true)
+            time += 1
+            issue(packet)
+            precondition(host.state == .idle && replies[first] == .failed)
+        }
+        begin()
+        issue(.mute)
+        time += 3
+        host.check()
+        precondition(host.state == .idle && replies[first] == .failed)
+        begin()
+        issue(.mute)
+        issue(.resume, delay: 1.1)
+        precondition(host.state == .idle && replies[first] == .failed)
+        begin()
+        issue(.mute)
+        output.clearOK = false     // lost route
+        issue(.resume)
+        precondition(host.state == .idle && replies[first] == .failed)
+        output.clearOK = true
+        begin()
+        issue(.mute)
+        unlocked = false
+        host.check()
+        precondition(host.state == .idle && replies[first] == .disabled)
+        unlocked = true
+        begin()
+        issue(.mute)
+        paired.remove(first)
+        host.check()
+        precondition(host.state == .idle)
+        paired.insert(first)
+        begin()
+        issue(.mute)
+        host.leave(first)
+        precondition(host.state == .idle)
+        issue(.probe)
+        begin()
+        issue(.mute)
+        output.ended?(true, true)
+        precondition(host.state == .idle && replies[first] == .idle)
+        begin()
+        issue(.mute)
         output.stopOK = false
         host.stopListening()
         precondition(host.state == .checkMicrophone && replies[first] == .disabled)
@@ -163,9 +244,19 @@ struct Checks {
         precondition(budget.take(.stop, at: 0))
         for _ in 0..<13 { budget.delivered() }
         precondition(!budget.take(.listening, at: 0))
+        precondition(!budget.take(.muted, at: 0))
+        for packet in [SkydivePacket.mute, .resume] {
+            precondition(budget.take(packet, at: 0))
+            budget.delivered()
+        }
         for _ in 0..<6 { precondition(budget.take(pcm, at: 0)); budget.delivered() }
         precondition(!budget.take(pcm, at: 0))
         for i in 1...500 { precondition(budget.take(pcm, at: Double(i) / 50)); budget.delivered() }
-        print("Skydive host consent, pairing, ownership, lock, failure, freshness and limits OK")
+        var rapid = SkydiveBudget()
+        for _ in 0..<12 { precondition(rapid.take(pcm, at: 0)) }
+        for _ in 0..<5 { precondition(rapid.take(.mute, at: 0)) }
+        precondition(!rapid.take(.resume, at: 0))
+        precondition(rapid.take(.stop, at: 0))
+        print("Skydive host consent, pairing, ownership, mute, lock, failure, freshness and limits OK")
     }
 }

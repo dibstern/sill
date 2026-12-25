@@ -1,7 +1,8 @@
 import Foundation
 
 let pcm = Data((0..<960).map { UInt8(truncatingIfNeeded: $0) })
-let packets: [SkydivePacket] = [.probe, .ready, .disabled, .start, .listening, .stop, .idle, .failed, .busy, .pcm(pcm)]
+let packets: [SkydivePacket] = [.probe, .ready, .disabled, .start, .listening, .stop, .idle, .failed, .busy, .pcm(pcm),
+                                .mute, .muted, .resume]
 for (n, packet) in packets.enumerated() {
     let message = packet.message
     let encoded = message.serialized()

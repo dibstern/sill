@@ -5,7 +5,17 @@ import AppKit
 /// A dot means connected, a solid screen means streaming and a badge means attention.
 /// Only a live microphone uses colour, so the tint never hides the recording indicator.
 enum StatusGlyph {
-    enum State: Equatable, CaseIterable { case idle, connected, streaming, attention, microphone }
+    enum State: Equatable, CaseIterable {
+        case idle, connected, streaming, attention, microphone, microphoneMuted
+
+        var label: String {
+            switch self {
+            case .microphone: "Sill Voice, Skydive microphone active"
+            case .microphoneMuted: "Sill Voice, phone microphone muted, Skydive still connected"
+            default: "Sill Voice"
+            }
+        }
+    }
 
     static let size = NSSize(width: 21, height: 18)
 
@@ -29,7 +39,7 @@ enum StatusGlyph {
             return true
         }
         image.isTemplate = !microphoneActive
-        image.accessibilityDescription = microphoneActive ? "Sill Voice, Skydive microphone active" : "Sill Voice"
+        image.accessibilityDescription = state.label
         return image
     }
 
@@ -38,7 +48,7 @@ enum StatusGlyph {
         ctx.setLineWidth(1.5)
         ctx.setLineCap(.round)
         ctx.addPath(CGPath(roundedRect: screen, cornerWidth: 2, cornerHeight: 2, transform: nil))
-        if state == .streaming || state == .microphone {
+        if state == .streaming || state == .microphone || state == .microphoneMuted {
             ctx.drawPath(using: .fillStroke)
         } else {
             ctx.strokePath()
@@ -49,7 +59,7 @@ enum StatusGlyph {
         ctx.strokePath()
 
         // Show a microphone instead of relying on colour alone to signal active voice.
-        if state == .microphone {
+        if state == .microphone || state == .microphoneMuted {
             ctx.setBlendMode(.clear)
             let mic = CGRect(x: 9, y: 3, width: 3, height: 5.5)
             ctx.addPath(CGPath(roundedRect: mic, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
@@ -61,6 +71,15 @@ enum StatusGlyph {
             ctx.move(to: CGPoint(x: 10.5, y: 10.5))
             ctx.addLine(to: CGPoint(x: 10.5, y: 12))
             ctx.strokePath()
+            if state == .microphoneMuted {
+                let slash = [CGPoint(x: 5.5, y: 3.5), CGPoint(x: 15.5, y: 11.5)]
+                ctx.setBlendMode(.normal)
+                ctx.setLineWidth(3)
+                ctx.strokeLineSegments(between: slash)
+                ctx.setBlendMode(.clear)
+                ctx.setLineWidth(1.5)
+                ctx.strokeLineSegments(between: slash)
+            }
             return
         }
 

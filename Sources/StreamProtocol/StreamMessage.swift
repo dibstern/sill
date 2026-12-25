@@ -281,6 +281,8 @@ extension Data {
 public enum SkydivePacket: Equatable, Sendable {
     case probe, ready, disabled, start, listening, stop, idle, failed, busy
     case pcm(Data)
+    // Repeat mute while the phone mic is closed. Only resume can reopen the same turn.
+    case mute, muted, resume
 
     public static let sampleRate = 24_000
     public static let byteCount = sampleRate / 50 * 2
@@ -291,6 +293,7 @@ public enum SkydivePacket: Equatable, Sendable {
     private enum Code: UInt8 {
         case probe = 1, ready = 2, disabled = 3, start = 4, listening = 5
         case stop = 6, idle = 7, failed = 8, busy = 9, pcm = 10
+        case mute = 11, muted = 12, resume = 13
     }
 
     public init?(payload: Data) {
@@ -308,6 +311,9 @@ public enum SkydivePacket: Equatable, Sendable {
         case .failed: self = .failed
         case .busy: self = .busy
         case .pcm: self = .pcm(Data(payload.dropFirst(Self.controlSize)))
+        case .mute: self = .mute
+        case .muted: self = .muted
+        case .resume: self = .resume
         }
     }
 
@@ -324,6 +330,9 @@ public enum SkydivePacket: Equatable, Sendable {
         case .failed: code = .failed
         case .busy: code = .busy
         case .pcm: code = .pcm
+        case .mute: code = .mute
+        case .muted: code = .muted
+        case .resume: code = .resume
         }
         var data = Data(Self.prefix)
         data.append(code.rawValue)

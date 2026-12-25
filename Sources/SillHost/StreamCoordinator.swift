@@ -777,6 +777,7 @@ package final class StreamCoordinator {
         // every device gets a fresh state in `sendCatalog`, so early calls are harmless.
         status.onChange = { [weak self] in self?.publishSettings() }
         injector.repeatLanding = { [weak self] in self?.keyRepeatLanding() ?? .nowhere }
+        injector.spotlightPosted = { [weak self] in self?.checkSpotlight(from: $0) }
         menus.prepare = { [weak self] in await self?.focusForMenus() ?? true }
         menus.currentTarget = { [weak self] in self?.menuTarget() }
         menus.onSubscribersChanged = { [weak self] any in self?.watchFrontmostApp(any) }
@@ -4544,6 +4545,47 @@ package final class StreamCoordinator {
     private var virtualDesktopShown: Bool {
         catalog.clientCount > 0 && active == .desktop && !placeholderStreams && !lockReading.locked && catalog.virtualDesktopStop
             && catalog.desktopDisplayUUID == DesktopDisplays.virtualDesktopChoice
+    }
+
+    /// The search panel appears asynchronously after ⌘Space. Check briefly, and only
+    /// while the same connection still watches this Virtual Desktop.
+    private var spotlightCheck: Task<Void, Never>?
+    private func checkSpotlight(from device: KeyStrokes.Device) {
+        spotlightCheck?.cancel()
+        guard virtualDesktopShown, let id = desktopStreamDisplay, headlessDisplay?.displayID == id,
+              desktopLife.role == .virtualDesktop, let connection = connections[device] else { return }
+        spotlightCheck = Task { @MainActor [weak self] in
+            for delay in [120, 180, 300] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !self.shuttingDown, !self.switching, self.virtualDesktopShown,
+                      self.connections[device] === connection, connection.state == .ready, !self.gone(device),
+                      self.desktopStreamDisplay == id, self.headlessDisplay?.displayID == id,
+                      let desktop = self.virtualDesktopBounds(), AXIsProcessTrusted() else { return }
+                if self.moveClippedSpotlight(on: desktop) { return }
+            }
+        }
+    }
+
+    /// Match a live overlay to its Accessibility window by process and bounds,
+    /// just as we do for the Virtual Desktop's regular windows. No focus change.
+    private func moveClippedSpotlight(on desktop: CGRect) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return false }
+        let visible = WindowSizer.visibleArea(around: desktop) ?? desktop
+        let screens = WindowSizer.displayFrames()
+        for info in windows {
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer > 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let b = info[kCGWindowBounds as String] as? NSDictionary,
+                  let panel = CGRect(dictionaryRepresentation: b as CFDictionary),
+                  let target = VirtualDesktopSpotlight.destination(panel: panel, desktop: desktop, visible: visible),
+                  DesktopWindowLedger.isOn(panel, desktop, among: screens),
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  VirtualDesktopSpotlight.isSearchHost(NSRunningApplication(processIdentifier: pid)?.bundleURL?.path),
+                  let ax = WindowSizer.axWindow(pid: pid, frame: panel) else { continue }
+            return WindowSizer.setPosition(ax, target) == .success
+        }
+        return false
     }
 
     /// What VirtualDesktopLife sees now (`shown`: the Desktop's select asking for the stop says so itself).

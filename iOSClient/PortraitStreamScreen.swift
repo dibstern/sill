@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import SwiftUI
 import StreamProtocol
 
@@ -231,10 +232,9 @@ struct PortraitStreamScreen: View {
 
     /// `origin`: this screen's in the window (the keyboard's frame is the screen's).
     private func halves(_ size: CGSize, origin: CGPoint) -> some View {
-        // At the middle, as before; on the Duo (iOS 27.1) at the fold's real band half-folded, and
-        // open flat at the picture's own shape (docs/iphone-duo-plan.md, (b1) and (b2)).
-        let split = DuoPosture.portraitSplit(size, duoFold, aspect: client.duoPaneAspect(textScale: textScale),
-                                             controls: metrics.controlsHeight)
+        let bar = PortraitVoiceBar(boardWidth: size.width - 2 * metrics.padSide, preferred: metrics.buttonWidth,
+                                   thumbnail: metrics.thumbWidth + 16, menus: client.menus.hasMenus)
+        let split = boardSplit(size, stacked: bar.stackStrip)
         let half = split.picture
         // The inner display upright with the person's software keyboard over the key row: the key row alone
         // above the keyboard's glass, or for a keyboard that leaves it no room (or whose glass Sill cannot
@@ -264,7 +264,7 @@ struct PortraitStreamScreen: View {
                 // touch and VoiceOver, and come back as they were with the keyboard. Hidden from VoiceOver
                 // only then: on an iPad, an iPhone and with the keyboard down the controls are exactly main's.
                 if !hidden {
-                    controls(width: size.width, hidden: standIn != nil)
+                    controls(bar: bar, hidden: standIn != nil)
                         .opacity(standIn == nil ? 1 : 0)
                         .allowsHitTesting(standIn == nil)
                         .accessibilityHidden(while: standIn != nil)
@@ -408,10 +408,21 @@ struct PortraitStreamScreen: View {
     }
     #endif
 
+    /// Keep the Duo's physical fold. In a short iPad window, make room for a stacked
+    /// strip by reducing the picture enough to leave a usable trackpad.
+    private func boardSplit(_ size: CGSize, stacked: Bool) -> DuoPosture.PortraitSplit {
+        let height = metrics.controlsHeight + (stacked ? metrics.barHeight : 0)
+        let split = DuoPosture.portraitSplit(size, duoFold, aspect: client.duoPaneAspect(textScale: textScale),
+                                             controls: height)
+        guard stacked, case .inferred = duoFold else { return split }
+        let half = max(0, min(split.picture, size.height - height - 44))
+        return .init(picture: half, controls: half)
+    }
+
     /// `hidden`: the key row alone or the toggle above the software keyboard stands in for them (#215).
-    private func controls(width: CGFloat, hidden: Bool = false) -> some View {
+    private func controls(bar: PortraitVoiceBar, hidden: Bool = false) -> some View {
         VStack(spacing: metrics.rowGap) {
-            windowBar(width: width - 2 * metrics.padSide)
+            windowBar(bar)
             keyRow(.full, hidden: hidden)
             trackpad(verticalSpan: nil)
         }
@@ -420,48 +431,69 @@ struct PortraitStreamScreen: View {
         .padding(.bottom, metrics.padBottom)
     }
 
-    /// The same Apps button and thumbnails as landscape, at the board's tighter size, with no
-    /// Keyboard button (it is in the key row) but with the Aa control, whose ruler opens centred on
-    /// it; the strip's end and the Desktop button fade while it is open. `width`: the bar's row.
-    private func windowBar(width: CGFloat) -> some View {
-        // Apps, Menus, Aa, Desktop, Settings, and the strip: Menus only where the row holds it and
-        // still a whole thumbnail (not in a 320 pt Slide Over).
-        let menusFit = MacMenuButton.fits(width: width, buttons: 5, buttonWidth: metrics.buttonWidth, gap: 12,
-                                          thumbWidth: metrics.thumbWidth)
-        return HStack(spacing: 12) {
-            appsButton()
-
-            windowStrip
-                .opacity(scaleOpen ? 0.2 : 1)      // the slider unfolds over the strip's end
-                .allowsHitTesting(!scaleOpen)
-
-            // The Mac's menus, as in the landscape bar: only while the Mac sent some.
-            if client.menus.hasMenus, menusFit {
-                MacMenuButton(client: client, width: metrics.buttonWidth, height: metrics.buttonHeight,
-                              radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
-                              onOpen: menusOpened, onClose: menusClosed)
+    /// The Duo's inner display and the iPad. In a narrow Split View the strip and
+    /// its Menus button sit below the controls, where the drawer can cover them.
+    private func windowBar(_ bar: PortraitVoiceBar) -> some View {
+        let menus = client.menus.hasMenus
+        return VStack(spacing: 0) {
+            HStack(spacing: bar.gap) {
+                appsButton(width: bar.button)
                     .opacity(scaleOpen ? 0 : 1)
                     .allowsHitTesting(!scaleOpen)
-                    .transition(.opacity)
+
+                if !bar.stackStrip {
+                    boardStrip(menus: menus, width: bar.button)
+                }
+
+                TextScaleControl(scale: $textScale, open: $scaleOpen,
+                                 width: bar.button, height: metrics.buttonHeight,
+                                 radius: metrics.buttonRadius, pointsPerStep: bar.rulerStep,
+                                 offered: client.textScaleOffersOff, available: client.textScaleSelectable,
+                                 unavailableHint: client.textScaleUnavailableHint)
+
+                desktopButton(width: bar.button)
+                    .opacity(scaleOpen ? 0 : 1)
+                    .allowsHitTesting(!scaleOpen)
+
+                voiceButtons(bar)
+
+                settingsButton(width: bar.button)
+                    .opacity(scaleOpen ? 0 : 1)
+                    .allowsHitTesting(!scaleOpen)
             }
-
-            TextScaleControl(scale: $textScale, open: $scaleOpen,
-                             width: metrics.buttonWidth, height: metrics.buttonHeight,
-                             radius: metrics.buttonRadius, pointsPerStep: 36,
-                             offered: client.textScaleOffersOff, available: client.textScaleSelectable,
-                             unavailableHint: client.textScaleUnavailableHint)
-
-            desktopButton()
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
-
-            settingsButton()
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
+            .frame(height: metrics.barHeight)
+            if bar.stackStrip {
+                HStack(spacing: bar.gap) {
+                    boardStrip(menus: menus, width: metrics.buttonWidth)
+                }
+                .frame(height: metrics.barHeight)
+            }
         }
-        .frame(height: metrics.barHeight)
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
-        .animation(.easeOut(duration: 0.18), value: client.menus.hasMenus)
+        .animation(.easeOut(duration: 0.18), value: menus)
+    }
+
+    @ViewBuilder
+    private func boardStrip(menus: Bool, width: CGFloat) -> some View {
+        windowStrip
+            .opacity(scaleOpen ? 0.2 : 1)
+            .allowsHitTesting(!scaleOpen)
+        if menus {
+            MacMenuButton(client: client, width: width, height: metrics.buttonHeight,
+                          radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
+                          onOpen: menusOpened, onClose: menusClosed)
+                .opacity(scaleOpen ? 0 : 1)
+                .allowsHitTesting(!scaleOpen)
+                .transition(.opacity)
+        }
+    }
+
+    private func voiceButtons(_ bar: PortraitVoiceBar) -> some View {
+        SkydiveButtons(voice: client.skydiveVoice, width: bar.button, height: metrics.buttonHeight,
+                       radius: metrics.buttonRadius, gap: bar.gap, noteAction: client.noteAction)
+            .opacity(scaleOpen ? 0 : 1)
+            .allowsHitTesting(!scaleOpen)
+            .accessibilityHidden(scaleOpen)
     }
 
     // MARK: A phone held upright
@@ -572,30 +604,29 @@ struct PortraitStreamScreen: View {
         }
     }
 
-    /// Row 1: the landscape bar's five, in its order, widened to share the row with the key row's
-    /// whitespace between them (Noah). Aa's ruler unfolds over the row; the other four fade and take
-    /// no touch until it folds. `menus`: Larger Picture's row 1 while the Mac sent menus, the Menus
-    /// button after Apps, six to the row (`buttonsBesideMenus`), where the landscape bar has it.
+    /// Keep Keyboard, Skydive and mute in row 1 even with Larger Picture or a tucked strip.
+    /// Only a very narrow screen with an eighth button needs a scrollable leading group.
     private func phoneRow1(_ layout: PhonePortraitLayout, menus: Bool) -> some View {
-        let width = (menus ? layout.buttonsBesideMenus : layout.buttons)[PhonePortraitLayout.Button.apps.rawValue].width
-        return HStack(spacing: PhonePortraitLayout.gap) {
-            appsButton(width: width)
+        let bar = PortraitVoiceBar(phone: layout, menus: menus)
+        let width = bar.button
+        return HStack(spacing: bar.gap) {
+            if let leading = bar.scrollWidth {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: bar.gap) {
+                        phoneLeading(width: width, menus: menus)
+                        desktopButton(width: width)
+                    }
+                }
+                .frame(width: leading, height: layout.row1.height)
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
-                .tourTarget(.apps)
-
-            if menus {
-                MacMenuButton(client: client, width: layout.menus.width, height: layout.menus.height,
-                              radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
-                              iconBox: PortraitMetrics.phoneIconBox, onOpen: menusOpened, onClose: menusClosed)
-                    .opacity(scaleOpen ? 0 : 1)
-                    .allowsHitTesting(!scaleOpen)
-                    .transition(.opacity)
+            } else {
+                phoneLeading(width: width, menus: menus)
             }
 
             TextScaleControl(scale: $textScale, open: $scaleOpen,
                              width: width, height: layout.row1.height,
-                             radius: metrics.buttonRadius, pointsPerStep: menus ? layout.rulerStepBesideMenus : layout.rulerStep,
+                             radius: metrics.buttonRadius, pointsPerStep: bar.rulerStep,
                              iconBox: PortraitMetrics.phoneIconBox, iconSpacing: metrics.buttonSpacing,
                              offered: client.textScaleOffersOff, available: client.textScaleSelectable,
                              unavailableHint: client.textScaleUnavailableHint)
@@ -609,23 +640,41 @@ struct PortraitStreamScreen: View {
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
 
-            desktopButton(width: width)
-                .opacity(scaleOpen ? 0 : 1)
-                .allowsHitTesting(!scaleOpen)
+            if bar.scrollWidth == nil {
+                desktopButton(width: width)
+                    .opacity(scaleOpen ? 0 : 1)
+                    .allowsHitTesting(!scaleOpen)
+            }
+
+            voiceButtons(bar)
 
             settingsButton(width: width)
                 .opacity(scaleOpen ? 0 : 1)
                 .allowsHitTesting(!scaleOpen)
         }
+        // The bar can use the side margins on a narrow phone. Keep it centred in PhoneRows.
+        .frame(width: layout.row1.width, height: layout.row1.height)
         .animation(.easeOut(duration: 0.16), value: scaleOpen)
         .animation(.easeOut(duration: 0.18), value: menus)
     }
 
-    /// Row 2: the thumbnails, and at the row's end, under Settings, the Menus button while the Mac
-    /// sent menus (`PhonePortraitLayout.menus`), which it takes from the strip's width: next to the
-    /// thumbnails because its menus are the picked window's app's, as in the other bars, and out of
-    /// row 1, whose five share the row (the approved mockup's). The strip still shows a whole
-    /// thumbnail and more on every phone.
+    @ViewBuilder
+    private func phoneLeading(width: CGFloat, menus: Bool) -> some View {
+        appsButton(width: width)
+            .opacity(scaleOpen ? 0 : 1)
+            .allowsHitTesting(!scaleOpen)
+            .tourTarget(.apps)
+        if menus {
+            MacMenuButton(client: client, width: width, height: metrics.buttonHeight,
+                          radius: metrics.buttonRadius, iconSize: metrics.buttonIcon, spacing: metrics.buttonSpacing,
+                          iconBox: PortraitMetrics.phoneIconBox, onOpen: menusOpened, onClose: menusClosed)
+                .opacity(scaleOpen ? 0 : 1)
+                .allowsHitTesting(!scaleOpen)
+                .transition(.opacity)
+        }
+    }
+
+    /// The thumbnails and, when the Mac sends menus, the Menus button at the end of the strip.
     private func phoneRow2(_ layout: PhonePortraitLayout) -> some View {
         let menus = client.menus.hasMenus
         let strip = menus ? layout.stripBesideMenus : layout.strip
@@ -802,7 +851,7 @@ struct PortraitStreamScreen: View {
     }
 
     /// A bar button at the board's size, or at `width` (the phone's share of its row). On the phone
-    /// the symbol sits in a fixed box, so the five labels share one line, and the labels stay on one
+    /// the symbol sits in a fixed box, so the labels share one line, and the labels stay on one
     /// line, shrinking a little before they would wrap (Bold Text at 320 pt); the row does not grow
     /// with the text size, so at the accessibility sizes a long press shows the button large.
     @ViewBuilder
@@ -821,7 +870,7 @@ struct PortraitStreamScreen: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(open ? Palette.accent : Palette.barLabel)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.75)
                 }
             }
             .accessibilityShowsLargeContentViewer { Label(label, systemImage: symbol) }
@@ -836,6 +885,8 @@ struct PortraitStreamScreen: View {
                     Text(label)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(open ? Palette.accent : Palette.barLabel)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             }
         }

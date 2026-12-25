@@ -1,5 +1,8 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 // The iPhone Duo's posture, and the layout rules that follow from it (docs/iphone-duo-plan.md).
 //
@@ -556,6 +559,27 @@ extension DuoPosture {
         let stripStart = padding + button + g          // after Apps
         let strip = max(0, band.minX - g - stripStart)
         return BookBar(buttonWidth: button, gap: g, stripWidth: strip, clears: start(button, g) >= band.maxX)
+    }
+
+    /// Eight buttons with Menus. In book pose put Apps, the strip and voice on the left page,
+    /// keeping the original five on the right. Otherwise reduce gaps first, down to 44 pt targets.
+    static func voiceBar(width: CGFloat, fold: FoldInfo, padding: CGFloat, gap: CGFloat, buttonWidth: CGFloat,
+                         compactButtonWidth: CGFloat, thumbWidth: CGFloat) -> BookBar {
+        var bar = bookBar(width: width, fold: fold, padding: padding, gap: gap, buttonWidth: buttonWidth,
+                          compactButtonWidth: compactButtonWidth, buttons: 5)
+        if let band = fold.verticalBand, bar.stripWidth != nil {
+            let room = width - padding - band.maxX
+            let limit = min((room - 4 * bar.gap) / 5, (band.minX - padding - 4 * bar.gap - thumbWidth - 16) / 3)
+            bar.buttonWidth = max(44, min(bar.buttonWidth, limit.rounded(.down)))
+            bar.clears = 5 * bar.buttonWidth + 4 * bar.gap <= room
+            bar.stripWidth = max(0, band.minX - padding - 3 * bar.buttonWidth - 4 * bar.gap)
+        } else {
+            let room = width - 2 * padding - thumbWidth - 16
+            let slot = (room / (room >= 8 * 48 ? 8 : 7)).rounded(.down)
+            bar.gap = min(gap, max(4, slot - buttonWidth))
+            bar.buttonWidth = max(44, min(buttonWidth, slot - bar.gap))
+        }
+        return bar
     }
 
     /// Something `width` wide at `x` on a screen `screenWidth` wide, kept off a vertical fold's band

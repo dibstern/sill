@@ -217,8 +217,10 @@ enum MenuBuilder {
             menu.insert(MenuEntry(kind: .item, title: "Allow Skydive Voice", subtitle: note,
                                   checked: voice.enabled, enabled: canChange, attention: voice.state == .checkMicrophone,
                                   action: .setSkydiveVoice(!voice.enabled)), at: 1)
-            if voice.state == .starting || voice.state == .listening {
-                menu.insert(MenuEntry(kind: .item, title: "Stop Listening", subtitle: "Skydive is using a paired microphone",
+            if voice.state == .starting || voice.state == .listening || voice.state == .muted {
+                let subtitle = voice.state == .muted ? "Phone microphone muted · Skydive still connected"
+                                                     : "Skydive is using a paired microphone"
+                menu.insert(MenuEntry(kind: .item, title: "Stop Listening", subtitle: subtitle,
                                       action: .stopSkydive), at: 1)
             }
         }
@@ -294,14 +296,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let voice = model.coordinator?.skydive?.state ?? .idle
         if voice != .idle {
             let warning = voice == .checkMicrophone
+            let voiceGlyph: StatusGlyph.State = voice == .muted ? .microphoneMuted : .microphone
             let label = warning ? "Sill Voice, check Skydive and reset the Mac’s default input"
-                                : "Sill Voice, Skydive microphone active"
+                                : voiceGlyph.label
             if warning {
                 glyph = nil
                 button.image = Self.attentionImage
-            } else if glyph != .microphone {
-                glyph = .microphone
-                button.image = StatusGlyph.image(.microphone)
+            } else if glyph != voiceGlyph {
+                glyph = voiceGlyph
+                button.image = StatusGlyph.image(voiceGlyph)
             }
             button.toolTip = label
             button.setAccessibilityLabel(label)

@@ -11,6 +11,9 @@ struct VoiceStatusChecks {
             let image = StatusGlyph.image(state)
             let active = state == .microphone
             if active { precondition(image.accessibilityDescription?.contains("microphone active") == true) }
+            if state == .microphoneMuted {
+                precondition(image.accessibilityDescription?.contains("microphone muted") == true)
+            }
             precondition(image.size == StatusGlyph.size)
             precondition(image.isTemplate == !active)
             precondition(image.accessibilityDescription?.hasPrefix("Sill Voice") == true)

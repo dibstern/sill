@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import SwiftUI
 
 // Feeds DuoPosture (the pure rules, DuoPosture.swift) from iOS 27.1's foldable APIs, and hands the
@@ -175,15 +176,10 @@ private struct DuoLogger: ViewModifier {
 // MARK: - What the layouts ask
 
 extension BarMetrics {
-    /// This bar in the book pose (DuoPosture.bookBar): the right group's buttons and gaps as they
-    /// clear the fold, the strip's width so that it ends short of it (nil: as before). Unchanged
-    /// anywhere else.
+    /// Leave a whole thumbnail on the cover and keep the two groups off the hinge in book pose.
     func clearing(_ fold: FoldInfo, width: CGFloat) -> (bar: BarMetrics, stripWidth: CGFloat?) {
-        // Menus, Aa, Keyboard, Desktop and Settings: Menus counted whether or not it shows, so the
-        // bar never moves when the Mac's menus come and go.
-        let book = DuoPosture.bookBar(width: width, fold: fold, padding: padding, gap: gap, buttonWidth: buttonWidth,
-                                      compactButtonWidth: BarMetrics.compact.buttonWidth, buttons: 5)
-        guard book.stripWidth != nil else { return (self, nil) }
+        let book = DuoPosture.voiceBar(width: width, fold: fold, padding: padding, gap: gap, buttonWidth: buttonWidth,
+                                       compactButtonWidth: BarMetrics.compact.buttonWidth, thumbWidth: thumbWidth)
         let bar = BarMetrics(height: height, padding: padding, gap: book.gap,
                              buttonWidth: book.buttonWidth, buttonHeight: buttonHeight, buttonSpacing: buttonSpacing,
                              thumbWidth: thumbWidth, thumbHeight: thumbHeight, thumbRadius: thumbRadius,

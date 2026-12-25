@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
 import AppKit
 import QuartzCore
@@ -696,6 +697,8 @@ final class InputInjector {
     /// pure): a key's up leaves only what modifier keys still hold, so no chord leaves its modifiers
     /// in the HID state table that the next click and scroll start from.
     private var keys = KeyStrokes()
+    /// Fires only for a device's actual ⌘Space down. No key releases, repeats or dry runs.
+    var spotlightPosted: ((KeyStrokes.Device) -> Void)?
 
     private func key(hidUsage: UInt16, down: Bool, modifiers: UInt64, from device: KeyStrokes.Device) {
         guard let strokes = keys.key(usage: hidUsage, down: down, modifiers: modifiers, from: device) else {
@@ -720,7 +723,10 @@ final class InputInjector {
             // A dry run reads no table: what it would hold is the last event's flags, none of them the Mac's own.
             let table = stroke.down && !dryRun ? CGEventSource.flagsState(.hidSystemState).rawValue : lastKeyFlags
             let check = upCheck.posting(stroke, table: table, posted: lastKeyFlags)
-            if post(event) { Stats.shared.bump(letGo ? "in.keyLetGo" : "in.key") }
+            if post(event) {
+                Stats.shared.bump(letGo ? "in.keyLetGo" : "in.key")
+                if !dryRun, let device, VirtualDesktopSpotlight.requested(by: stroke) { spotlightPosted?(device) }
+            }
             guard let check else { continue }
             if !dryRun { checkKeyModifiersLeft(check.id, key: stroke.virtualKey); continue }
             // A dry run's table is its own: the check reads it at once, and it holds nothing it should not.

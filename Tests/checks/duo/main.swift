@@ -1,5 +1,8 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 // DuoPosture (iOSClient/DuoPosture.swift) on its own: the iPhone Duo's posture and the layout rules
 // that follow from it (docs/iphone-duo-plan.md). What the iOS 27.1 simulator reported, pose by pose,
 // as the inputs; the fold's band; the laptop pose's split at the real fold and open flat's at the
@@ -113,7 +116,7 @@ check(DuoPosture.crease(size(669, 869), .known(rect(0, 373.5, 669, 40)))! == (37
 
 // MARK: - The halves' split (approved (b1) and (b2))
 
-let controls: CGFloat = 12 + 78 + 2 * 10 + 48 + 22     // PortraitMetrics.regular's controls but the trackpad: 180
+let controls = CGFloat(12 + 78 + 2 * 10 + 48 + 22)     // PortraitMetrics.regular's controls but the trackpad: 180
 check(controls == 180, "the regular halves' controls")
 // (b1) The laptop pose: the picture above the fold, the controls below it, in whole points.
 check(DuoPosture.portraitSplit(upright, .known(laptopFold), aspect: 1.6, controls: controls) == .init(picture: 455, controls: 496),
@@ -169,6 +172,23 @@ func bar(_ w: CGFloat, _ fold: FoldInfo, regular: Bool = true, buttons: Int = 5)
 }
 func groupStart(_ w: CGFloat, _ b: DuoPosture.BookBar, padding: CGFloat = 22, buttons: Int = 5) -> CGFloat {
     w - padding - CGFloat(buttons) * b.buttonWidth - CGFloat(buttons - 1) * b.gap
+}
+// Voice and mic stay on the left page. Preserve five slots on the right even when menus appear.
+for w: CGFloat in [951, 890, 867, 820, 700] {
+    let band = w >= 867 ? bookFold : rect(w / 2 - 20, 0, 40, 669)
+    let voice = DuoPosture.voiceBar(width: w, fold: .known(band), padding: 22, gap: 12, buttonWidth: 66,
+                                     compactButtonWidth: 64, thumbWidth: 104)
+    check(voice.clears && groupStart(w, voice) >= band.maxX, "voice bar clears right page at \(w)")
+    check(voice.buttonWidth >= 44 && (voice.stripWidth ?? 0) >= 120, "voice targets and thumbnail at \(w)")
+    let left = 22 + 3 * voice.buttonWidth + 4 * voice.gap + (voice.stripWidth ?? 0)
+    check(left == band.minX, "voice bar clears left page at \(w)")
+}
+for w: CGFloat in [480, 520, 568, 594, 667, 812, 951] {
+    let voice = DuoPosture.voiceBar(width: w, fold: .known(nil), padding: 14, gap: 12, buttonWidth: 64,
+                                     compactButtonWidth: 64, thumbWidth: 92)
+    let slots: CGFloat = w >= 520 ? 8 : 7
+    check(voice.buttonWidth >= 44 && voice.stripWidth == nil, "phone voice targets at \(w)")
+    check(28 + slots * (voice.buttonWidth + voice.gap) + 108 <= w, "phone controls and strip fit at \(w)")
 }
 // At 951 pt the regular group begins at 551, 55.5 pt past the fold: it keeps its size; the strip
 // ends 12 pt short of the fold.
@@ -317,7 +337,7 @@ for x in stride(from: CGFloat(115), through: 836, by: 7) {
             for below in [false, true] {
                 let m = lights(x, below: below, t, fold, screen: screen)
                 let r = rect(m.x - 107, m.y - 31, 214, 62)
-                if let band = fold.verticalBand { check(!r.intersects(band), "never across the book pose's fold: \(x),\(y) \(r)") }
+                if let band = fold.verticalBand { check(r.intersection(band).isEmpty, "never across the book pose's fold: \(x),\(y) \(r)") }
                 if let band = fold.horizontalBand, !below, !rect(x - 107, t.maxY + 8, 214, 62).intersects(band) {
                     check(!r.intersects(band), "never on the laptop pose's fold where below is clear: \(x),\(y) \(r)")
                 }

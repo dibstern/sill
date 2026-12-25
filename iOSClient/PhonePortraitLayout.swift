@@ -1,4 +1,9 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
+#if canImport(CoreGraphics)
 import CoreGraphics
+#else
+import Foundation
+#endif
 
 /// Where everything goes on a phone held upright (Noah, 2026-09-27; docs/iphone-portrait-plan.md):
 /// the picture in a fixed 16:10 pane at the top, then row 1 (Apps, Aa, Keyboard, Desktop,
@@ -360,5 +365,61 @@ struct PhonePortraitLayout: Equatable {
         return (0..<count).map { i in
             CGRect(x: row.minX + CGFloat(i) * (each + gap), y: row.minY, width: each, height: row.height)
         }
+    }
+}
+
+/// Sizes for the portrait bar on both Duo displays, other phones and iPad.
+/// Voice stays in the controls row even when the phone hides the thumbnails.
+struct PortraitVoiceBar {
+    let button: CGFloat
+    let gap: CGFloat
+    let rulerStep: CGFloat
+    let stackStrip: Bool
+    let scrollWidth: CGFloat?
+
+    /// On a phone use the side margins before dropping below a 44 pt target. Seven
+    /// buttons still fit at 320 pt. In a narrower row, or with Menus as an eighth
+    /// button in Larger Picture, only the leading group may need to scroll.
+    init(phone: PhonePortraitLayout, menus: Bool) {
+        let count: CGFloat = menus ? 8 : 7
+        let minimum = PhonePortraitLayout.minButtonWidth
+        let needed = count * minimum + (count - 1) * 2
+        let row = max(phone.row1.width, min(phone.size.width, needed))
+        let spacing = max(2, min(PhonePortraitLayout.gap, ((row - count * minimum) / (count - 1)).rounded(.down)))
+        let width = max(minimum, (row - spacing * (count - 1)) / count)
+        // Aa, Keyboard, Skydive, mute and Settings are always directly reachable.
+        let leading = row < needed ? max(minimum, row - 5 * (width + spacing)) : nil
+        let aa = (leading.map { $0 + spacing } ?? ((menus ? 2 : 1) * (width + spacing))) + width / 2
+        button = width
+        gap = spacing
+        rulerStep = Self.step(room: min(aa, row - aa))
+        stackStrip = false
+        scrollWidth = leading
+    }
+
+    /// The Duo's inner display and iPad windows. Reserve a whole thumbnail with its
+    /// padding. On narrow windows put the strip and Menus under the buttons. Pick
+    /// this breakpoint independent of menu availability so the key row stays put.
+    init(boardWidth row: CGFloat, preferred: CGFloat, thumbnail: CGFloat, menus: Bool) {
+        let minimum = PhonePortraitLayout.minButtonWidth
+        let stacked = row < 7 * (minimum + 4) + thumbnail
+        let count: CGFloat = !stacked && menus ? 7 : 6
+        let spaces = stacked ? count - 1 : count
+        let room = stacked ? row : row - thumbnail
+        let spacing = max(1, min(12, ((room - count * minimum) / spaces).rounded(.down)))
+        let share = (room - spaces * spacing) / count
+        let width = max(minimum, stacked ? share : min(preferred, share))
+        // Desktop, both voice controls and Settings follow Aa.
+        let trailing = 4 * (width + spacing) + width / 2
+        button = width
+        gap = spacing
+        rulerStep = Self.step(room: min(trailing, row - trailing))
+        stackStrip = stacked
+        scrollWidth = nil
+    }
+
+    private static func step(room: CGFloat) -> CGFloat {
+        let usable = 2 * (room - PhonePortraitLayout.rulerInset)
+        return max(1, min(PhonePortraitLayout.maxRulerStep, usable / PhonePortraitLayout.rulerSpans))
     }
 }
