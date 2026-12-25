@@ -34,6 +34,9 @@ jobs:
         run: |
           Tests/voice-signing/run.sh
           Tests/voice-device/run.sh
+          Tests/voice-cache/run.sh
+          Tests/voice-renewal/run.sh
+          Tests/voice-share/run.sh
           swiftc -parse-as-library Sources/SillMenuBar/StatusGlyph.swift Tests/voice-status/Checks.swift -o "$RUNNER_TEMP/voice-status"
           "$RUNNER_TEMP/voice-status"
           Tests/voice/run.sh
@@ -73,7 +76,11 @@ jobs:
           mkdir -p "$out"
           ditto ".build/Sill Voice.app" "$out/Sill Voice.app"
           ditto "$RUNNER_TEMP/Sill.xcarchive" "$out/Sill.xcarchive"
-          cp Scripts/Sign-Voice.command Scripts/voice-signing.py Scripts/voice-device.py VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
+          cp Scripts/{Sign-Voice.command,Renew-Voice.command,voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py} "$out/"
+          cp VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
+          for size in 57 512; do
+            sips -z "$size" "$size" Packaging/AppIcon.icon/Assets/Voice.png --out "$out/Voice${size}.png"
+          done
           echo "$GITHUB_SHA" > "$out/COMMIT"
           cd "$RUNNER_TEMP"
           ditto -c -k --keepParent --sequesterRsrc Sill-Voice Sill-Voice-Apple.zip

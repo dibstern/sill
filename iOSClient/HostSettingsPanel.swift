@@ -872,11 +872,18 @@ struct HostSettingsPanel: View {
     /// and below it. In the part that scrolls, so the header and Disconnect stay as they are.
     @ViewBuilder private var versionLine: some View {
         if let label = VersionLabel.shown {
-            VersionLine(label: label)
-                .font(.footnote)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 12)
+            VStack(alignment: .leading, spacing: 5) {
+                VersionLine(label: label)
+                if let expiry = VoiceProfile.installedExpiry {
+                    Text("Profile expires \(expiry.formatted(date: .abbreviated, time: .shortened))")
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
         }
     }
 

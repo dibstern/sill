@@ -1,6 +1,6 @@
 # Sill Voice • personal preview
 
-This independent fork of [Sill](https://github.com/Saffsanity/sill) keeps its native Mac and iOS clients. The working name is Sill Voice. It uses the same window capture, virtual displays, remote keyboard, shortcuts, gestures, clipboard, file transfers, device audio, recording, Pencil and Duo layouts. The new microphone path and Tailscale admission settings live in the native apps. There is no browser or signalling server in this build. The separate Pocketdive browser build cannot pair with it.
+This independent fork of [Sill](https://github.com/Saffsanity/sill) keeps its native Mac and iOS clients. The working name is Sill Voice. It uses the same window capture, virtual displays, remote keyboard, shortcuts, gestures, clipboard, file transfers, device audio, recording, Pencil and Duo layouts. The new microphone path and Tailscale admission settings live in the native apps. Streaming uses the native client. Only the optional installation page uses a browser. The separate Pocketdive browser build cannot pair with it.
 
 ## Install on your own devices
 
@@ -16,12 +16,14 @@ shasum -a 256 -c Sill-Voice-Apple.zip.sha256
 ```
 
 4. After seeing **OK**, double-click the ZIP in Finder, keeping all extracted files together. In Terminal type `bash ` with a trailing space, drag **Sign-Voice.command** into Terminal and press Return. No Team ID, certificate hash, password or API key needs to be pasted. Use only Apple’s own prompts for Keychain access.
-5. Choose the paid team by number, then the same **Apple Development** identity each time for the Mac. For iPhone choose **Apple Distribution** or **Automatic with Xcode**. Team IDs come from signed certificate subjects. A matching existing device profile lets Xcode pin a specific distribution identity. When creating a profile, Xcode selects a signer and the helper checks it against any explicit selection before installing. A mismatch stops installation.
+5. Choose the paid team by number, then the same **Apple Development** identity each time for the Mac. For iPhone choose **Automatic with Xcode** (the default). If you explicitly require a certificate, the helper verifies it on the signed app. In either case, Xcode manages the profile. A mismatched certificate stops installation.
 6. Pick the iPhone number, then **r** to register if needed and install. A new registration uses a yearly device slot. Xcode builds a tiny disposable target for that phone to request registration and automatic signing for the app identifier. It never installs this target. It exports the prebuilt app, checks the team, app, profile, expiry and phone, and installs it via USB. Keep the phone awake. **i** skips registration for an already registered phone. **e** exports only.
-7. Open the new **Personal-…** folder. Quit any previous Sill Voice preview and copy the signed **Sill Voice.app** from this folder to **Applications**. Leave the original **Sill.app** in place. A previous preview may have been installed at **/Applications/Sill Voice/Sill.app**. Avoid launching that extra copy. Grant the new host Screen Recording, Accessibility and Local Network as needed. This personal build has no Apple notarization.
-8. Open **Sill Voice** on iPhone. Use the monitor and waveform in the Mac menu bar to start pairing. Scan its QR code from inside **Sill Voice** on a trusted network. If you chose an alternate iOS icon previously, select the new default in Settings. Renew and rerun the installer before the printed profile expiry. Nothing is uploaded to TestFlight or the App Store.
+7. Choose **y** for optional automatic renewal, or press Return to keep it off. Open the new **Personal-…** folder. Quit any previous Sill Voice preview and copy the signed **Sill Voice.app** from this folder to **Applications**. Leave the original **Sill.app** in place. A previous preview may have been installed at **/Applications/Sill Voice/Sill.app**. Avoid launching that extra copy. Grant the new host Screen Recording, Accessibility and Local Network as needed. This personal build has no Apple notarization.
+8. Open **Sill Voice** on iPhone. Use the monitor and waveform in the Mac menu bar to start pairing. Scan its QR code from inside **Sill Voice** on a trusted network. If you chose an alternate iOS icon previously, select the new default in Settings. Without automatic renewal, rerun the installer before the printed profile expiry. Nothing is uploaded to TestFlight or the App Store.
 
 ### Troubleshooting
+
+- Preview 4 exported with manual settings when a matching profile was cached, even for Xcode-managed profiles. In Preview 4 choose **Automatic with Xcode** for iPhone and **i** if registration already finished. The updated installer always exports automatically, even with an explicit distribution identity. Do not revoke a certificate or remove profiles to fix this message.
 
 - Missing team or identity — select the paid membership at [Apple Developer](https://developer.apple.com/account/), check that Xcode uses the same account, and expand the certificate in Keychain Access → My Certificates to verify the private key is present. Downloading the public certificate alone cannot restore the private key. In Xcode Settings → Locations choose the full Xcode for Command Line Tools.
 - Registration denied — your team may restrict automatic registration. The Account Holder or an authorized admin can [register the phone](https://developer.apple.com/account/resources/devices/list) using its UDID. If necessary register an explicit iOS App ID **com.dibstern.sillvoice**, description **Sill Voice**, leaving optional capabilities and services at their defaults. Then run again and choose **i**. The Mac identifier is **com.dibstern.sillvoice.mac**.
@@ -33,6 +35,37 @@ shasum -a 256 -c Sill-Voice-Apple.zip.sha256
 Use this preview on **both** devices. Sill Voice uses its own Bonjour service, pairing links, file destination, virtual display identities, application state and default remote TCP port **7465**. Sill can stay open on **7455**. If a previous Voice preview saved 7455 explicitly, change the port in Voice and update any Tailscale access rule. Refresh the saved Mac locally before relying on a remote connection. Both hosts still control the same Mac. Avoid simultaneous remote input, display blanking or audio changes. Turning on Tailscale Only in Voice does not limit the original host.
 
 For a source build, run `Scripts/make-app.sh --install --open` on your Mac. Select your team for the Sill target in **iOSClient/Sill.xcodeproj** and run it on your iPhone. The app identifiers in this branch belong to the fork. If another team already registered them, select your own globally unique identifiers and update the corresponding release checks before distribution.
+
+## Renew on your Mac
+
+After a successful USB install, answer **y** to enable automatic renewal. Declining leaves a normal installation. This is a personal testing profile with an expiry date. No phone, account or background task is set up on the GitHub runner. Each Mac login can enroll one phone and one build at a time. Enroll again when you update the app.
+
+The per-user Mac LaunchAgent checks at login and every six hours while you are logged in. Leave Xcode signed in and the Mac available. Starting 30 days before expiry, it asks Xcode for another Release Testing export of your saved archive. Apple may reuse a cached profile. The helper temporarily moves only matching managed distribution profiles for this app, team and phone to private storage, then restores them without overwriting replacements. It verifies the new signature, team, identifier, build, phone and later expiry. It retries export at most once per day automatically. If Apple returns the same expiry, needs authentication or requires a new certificate, the current installation stays in place. Check the status below and resolve any Apple prompts on the Mac.
+
+An unlocked phone reachable through Xcode over USB or paired local Wi-Fi can receive the newly signed copy automatically. An unavailable or locked phone leaves the package pending. The next check retries it. The helper skips an uninstalled app or a different build. Installing can interrupt an active session. Use the bottom of the iPhone app's Settings to check the actual profile date when available. The iPhone date uses your local time, and Terminal reports UTC.
+
+From the extracted folder on the Mac, run any of these commands.
+
+| Command | What it does |
+| --- | --- |
+| `bash Renew-Voice.command status` | Show the enrolled build, last installed expiry and any waiting renewal. |
+| `bash Renew-Voice.command check` | Check now and retry a pending installation. |
+| `bash Renew-Voice.command renew` | Request a later expiry early, such as before travel. Xcode may return the same date. |
+| `bash Renew-Voice.command share` | Open a temporary private installation page for the pending IPA, or the currently signed copy if there is no renewal. |
+| `bash Renew-Voice.command confirm` | Record a completed remote renewal after you verify the new date on the phone. |
+| `bash Renew-Voice.command disable` | Stop the agent and remove its schedule. It leaves your private files in place. |
+
+If you removed the download, the enrolled copy of the command is in **~/Library/Application Support/Sill Voice/Renewal/Active**. To remove the private archive and signed apps, disable the schedule first, close any active sharing session and remove that Active folder. Retain any profile backup until restored. Do not send anyone this folder or its contents.
+
+### Install while travelling
+
+Tailscale alone does not make your iPhone discoverable by Xcode from another network. For a remote install you need to reach the Mac's Terminal, for example through the existing Sill connection **before** it expires. Keep another way to reach the Mac. Try the steps on cellular before travelling. A remote install is an interactive fallback and requires approval on the iPhone.
+
+1. Connect the Mac and iPhone to the **same personal Tailscale account**. The Mac needs the Tailscale CLI, MagicDNS, HTTPS certificates and Serve available. A certificate publishes the Mac's DNS name in public certificate logs. Restrict tailnet TCP **8746** to your phone. This dedicated port is separate from the Voice stream. No Funnel or router forwarding is needed.
+2. Run `bash Renew-Voice.command status`. If no later profile is waiting, `bash Renew-Voice.command renew` can request one. If the expiry does not advance, sharing an old copy cannot extend it.
+3. Run `bash Renew-Voice.command share` and answer **y**. The Mac uses a temporary Tailscale Serve proxy to a loopback listener. The random URL is private to your Tailscale login. Keep the Mac awake and the Terminal session open. Only share the link with your own phone. Do not use it to replace a newer build.
+4. On iPhone open the link in Safari, tap **Install Sill Voice** and confirm. Keep Tailscale connected. The install replaces the app and may disconnect the current stream. The link closes after 15 minutes or when you press Control-C in Terminal.
+5. Reopen the app and verify the new expiry at the bottom of Settings. Once sharing is closed, run `bash Renew-Voice.command confirm` on the Mac to record a successful renewal. Never confirm a failed download. USB installation is still available if iOS or your VPN configuration prevents remote installation.
 
 ## Connect via Tailscale
 

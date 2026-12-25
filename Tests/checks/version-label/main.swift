@@ -155,5 +155,15 @@ for i in 0..<20_000 {
 check("20,000 random values (seeded): cleaned to their words, idempotent, one line, a label exactly when either has words"
       + (broken.isEmpty ? "" : "; broken: " + broken.joined(separator: ", ")), broken.isEmpty)
 
+// Same-version reinstalls can only be distinguished by the installed profile.
+let expiry = Date(timeIntervalSince1970: 1_850_000_000)
+let payload = try! PropertyListSerialization.data(fromPropertyList: ["ExpirationDate": expiry], format: .xml, options: 0)
+let wrapped = Data([0x30, 0xff]) + payload + Data([0x00, 0x09, 0x00])
+check("show the actual embedded profile date", VoiceProfile.expiration(in: wrapped) == expiry)
+check("no date without an embedded profile", VoiceProfile.expiration(in: Data()) == nil)
+check("no date on truncated data", VoiceProfile.expiration(in: Data("<plist>broken".utf8)) == nil)
+check("no date on a malformed value", VoiceProfile.expiration(in:
+      Data("<plist><dict><key>ExpirationDate</key><string>bad</string></dict></plist>".utf8)) == nil)
+
 print("\(passes) passed, \(fails) failed")
 exit(fails == 0 ? 0 : 1)

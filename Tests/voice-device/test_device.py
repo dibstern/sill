@@ -42,6 +42,8 @@ class DeviceTest(unittest.TestCase):
         self.app = self.folder / "Sill Voice.app"
         self.devices = [phone()]
         self.lock = {"passcodeRequired": False, "unlockedSinceBoot": True}
+        self.apps = [{"bundleIdentifier": device.BUNDLE, "bundleVersion": "2367", "version": "0.7.1"}]
+        self.receipt = {"installedApplications": [{"bundleID": device.BUNDLE}]}
         self.actions = []
         runner = patch.object(subprocess, "run", side_effect=self.xcrun)
         runner.start()
@@ -60,6 +62,17 @@ class DeviceTest(unittest.TestCase):
         elif command[:5] == ["xcrun", "devicectl", "device", "info", "lockState"]:
             self.assertEqual(command[5:8], ["--device", CORE, "--json-output"])
             Path(command[8]).write_text(json.dumps({"result": self.lock}))
+        elif command[:5] == ["xcrun", "devicectl", "device", "info", "apps"]:
+            self.assertEqual(command[5:10], ["--device", CORE, "--bundle-id", device.BUNDLE, "--json-output"])
+            Path(command[10]).write_text(json.dumps({"result": {"apps": self.apps}}))
+        elif command[2:5] == ["device", "install", "app"] and "--json-output" in command:
+            self.assertEqual(command[5:9], ["--device", CORE, str(self.app.resolve()), "--json-output"])
+            self.assertEqual(opts["stdin"], subprocess.DEVNULL)
+            self.assertEqual(opts["timeout"], 180)
+            self.actions.append(command)
+            if isinstance(self.receipt, Exception):
+                raise self.receipt
+            Path(command[9]).write_text(json.dumps({"info": {"outcome": "success"}, "result": self.receipt}))
         else:
             self.actions.append(command)
 
@@ -197,6 +210,66 @@ class DeviceTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Invalid Apple team"):
             device.prepare("-other=value", self.state)
         self.assertEqual(self.actions, [])
+
+    def renew(self, udid=UDID, bundle=device.BUNDLE, build="2367"):
+        self.app.mkdir(exist_ok=True)
+        (self.app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bundle, "CFBundleVersion": build}))
+        with patch("builtins.input", side_effect=AssertionError("Prompted during renewal")):
+            return device.reinstall(udid, self.app, "2367")
+
+    def test_refresh_over_usb_and_paired_wifi(self):
+        self.devices.insert(0, phone(OTHER, CORE.replace("FF", "AA")))
+        self.assertEqual(self.renew(), "installed")
+        self.devices[1]["connectionProperties"]["transportType"] = "localNetwork"
+        self.assertNotIn(UDID, device.phones())  # No network targets in the first-time chooser.
+        self.assertEqual(self.renew(udid=UDID.lower()), "installed")
+        self.assertEqual(len(self.actions), 2)
+
+    def test_refresh_requires_valid_selection_and_local_bundle(self):
+        self.assertEqual(self.renew(udid="--device"), "unverified")
+        self.assertEqual(self.renew(bundle="another.app"), "unverified")
+        self.assertEqual(self.renew(build="2366"), "unverified")
+        self.assertEqual(self.actions, [])
+
+    def test_refresh_never_unlocks_or_prompts(self):
+        for lock in [{}, {"passcodeRequired": True}, {"passcodeRequired": False, "unlockedSinceBoot": False}]:
+            self.lock = lock
+            self.assertEqual(self.renew(), "offline")
+        with patch.object(device, "phones", return_value={UDID: ("iPhone", CORE)}), \
+                patch.object(device, "device_info", side_effect=[
+                    {"passcodeRequired": False}, {"apps": self.apps}, {"passcodeRequired": True}]):
+            self.assertEqual(self.renew(), "offline")
+        self.assertEqual(self.actions, [])
+
+    def test_refresh_requires_reachable_paired_device(self):
+        self.devices = [phone(OTHER)]
+        self.assertEqual(self.renew(), "offline")
+        self.devices = [phone()]
+        self.devices[0]["connectionProperties"]["pairingState"] = "unpaired"
+        self.assertEqual(self.renew(), "offline")
+        with patch.object(device, "device_info", side_effect=subprocess.TimeoutExpired("devicectl", 30)):
+            self.assertEqual(self.renew(), "offline")
+        with patch.object(device, "phones", side_effect=[{UDID: ("iPhone", CORE)}, {}]):
+            self.assertEqual(self.renew(), "offline")
+        self.assertEqual(self.actions, [])
+
+    def test_refresh_respects_deletion_and_other_builds(self):
+        self.apps = []
+        self.assertEqual(self.renew(), "different-build")
+        self.apps = [{"bundleIdentifier": device.BUNDLE, "bundleVersion": "2368", "version": "2367"}]
+        self.assertEqual(self.renew(), "different-build")
+        for apps in [[{"bundleIdentifier": device.BUNDLE, "version": "2367"}],
+                     [{"bundleIdentifier": "another.app", "bundleVersion": "2367"}],
+                     self.apps * 2, None]:
+            self.apps = apps
+            self.assertEqual(self.renew(), "unverified")
+        self.assertEqual(self.actions, [])
+
+    def test_refresh_requires_install_receipt_for_voice(self):
+        self.receipt = {"installedApplications": [{"bundleID": "another.app"}]}
+        self.assertEqual(self.renew(), "unverified")
+        self.receipt = subprocess.CalledProcessError(1, "devicectl")
+        self.assertEqual(self.renew(), "failed")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Requires Xcode and iOS SDK")

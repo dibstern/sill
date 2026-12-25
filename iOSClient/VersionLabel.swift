@@ -70,3 +70,23 @@ struct VersionLabel: Equatable {
         return words.isEmpty ? nil : words.joined(separator: " ")
     }
 }
+
+/// A local, informational readout to verify an over-the-air reinstall of the
+/// same build. The Mac verifies the signature and profile before distribution.
+/// Some installations carry no XML profile, in which case there is no row.
+enum VoiceProfile {
+    static let installedExpiry: Date? = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return expiration(in: data)
+    }()
+
+    static func expiration(in data: Data) -> Date? {
+        guard let open = data.range(of: Data("<plist".utf8)),
+              let close = data.range(of: Data("</plist>".utf8), in: open.upperBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: data.subdata(in: open.lowerBound..<close.upperBound), options: [], format: nil
+              ) as? [String: Any] else { return nil }
+        return plist["ExpirationDate"] as? Date
+    }
+}

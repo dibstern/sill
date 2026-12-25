@@ -34,7 +34,9 @@ class Identity(NamedTuple):
 
 
 def run(*args):
-    subprocess.run(args, check=True)
+    # Bound unattended exports so matching cached profiles are restored even if Xcode stalls.
+    timeout = 900 if args[:2] == ('xcrun', 'xcodebuild') else None
+    subprocess.run(args, check=True, timeout=timeout)
 
 
 def certificate_team(der):
@@ -87,9 +89,10 @@ def select(ids):
     dist = [i for i in ids if i.team == team and i.name.startswith(DISTRIBUTION + ":")]
     print("Use the same identity each time for Mac permissions. Apple Development is enough.")
     mac = macs[choose("Mac signing identity", [i.label for i in macs])]
-    print("For iPhone, Xcode can manage distribution signing and provisioning on this team.")
-    index = choose("iPhone signing identity", [i.label for i in dist] + ["Automatic with Xcode"])
-    return mac, dist[index] if index < len(dist) else None
+    print("Xcode manages the iPhone profile. Optionally require a specific distribution certificate.")
+    index = choose("iPhone signing identity", ["Automatic with Xcode (recommended)"] +
+                   ["Require " + i.label for i in dist])
+    return mac, dist[index - 1] if index else None
 
 
 def require(condition, message):
@@ -148,46 +151,28 @@ def decode(path):
                                                   stderr=subprocess.DEVNULL))
 
 
-def existing_profile(identity, udid):
-    if not identity:
-        return None
-    candidates = []
-    for base in ("Developer/Xcode/UserData", "MobileDevice"):
-        folder = Path.home() / "Library" / base / "Provisioning Profiles"
-        for path in folder.glob("*.mobileprovision"):
-            try:
-                profile = decode(path)
-                if valid_profile(profile, identity.team, udid, identity) and profile.get("UUID"):
-                    candidates.append((profile["ExpirationDate"], profile["UUID"]))
-            except (OSError, subprocess.CalledProcessError, plistlib.InvalidFileException, ValueError):
-                continue
-    return max(candidates)[1] if candidates else None
-
-
-def options(team, identity, profile_id):
-    opts = dict(method="release-testing", teamID=team, destination="export",
+def options(team):
+    # A matching cached profile can be Xcode managed. Enforce signer on the result.
+    return dict(method="release-testing", teamID=team, destination="export",
                 manageAppVersionAndBuildNumber=False, signingStyle="automatic")
-    # Xcode can pin a specific distribution identity only with a matching profile.
-    # For new devices automatic export generates a profile. Verify the signer
-    # before installing, including on this first export.
-    if identity and profile_id:
-        opts.update(signingStyle="manual", signingCertificate=identity.fingerprint,
-                    provisioningProfiles={IOS: profile_id})
-    return opts
 
 
-def export(out, scratch, team, identity, udid):
-    opts = options(team, identity, existing_profile(identity, udid))
+def export(out, scratch, team, identity, udid, archive=ARCHIVE):
+    opts = options(team)
     config = scratch / "ExportOptions.plist"
     config.write_bytes(plistlib.dumps(opts))
     destination = out / "iPhone"
-    print("Exporting for registered devices with Xcode. Keep the iPhone connected.", flush=True)
-    run("xcrun", "xcodebuild", "-exportArchive", "-archivePath", ARCHIVE, "-exportPath", destination,
+    print("Exporting for registered devices with Xcode automatic signing.", flush=True)
+    run("xcrun", "xcodebuild", "-exportArchive", "-archivePath", archive, "-exportPath", destination,
         "-exportOptionsPlist", config, "-allowProvisioningUpdates")
     ipas = list(destination.glob("*.ipa"))
     require(len(ipas) == 1, "Expected one iPhone IPA. Check Xcode's export log.")
     ipa = destination / "Sill-Voice.ipa"
     ipas[0].rename(ipa)
+    return verify_ipa(ipa, scratch, team, identity, udid)
+
+
+def verify_ipa(ipa, scratch, team, identity, udid):
     run("ditto", "-x", "-k", ipa, scratch / "export")
     app = scratch / "export/Payload/Sill.app"
     require(info(app / "Info.plist").get("CFBundleIdentifier") == IOS, "Unexpected export identity.")
@@ -220,7 +205,16 @@ def main():
         udid = json.loads(state.read_bytes())["udid"]
         app = export(out, scratch, mac.team, dist, udid)
         run(sys.executable, "-I", "-B", HELPER, "install", state, scratch / "profile.plist", app)
-    run("open", out)
+        run("open", out)
+        if udid and sys.stdin.isatty():
+            print("\nOptional renewal for this phone and build. A Mac login agent keeps a private "
+                  "copy of the archive, requests a later profile within 30 days of expiry and "
+                  "retries installation when this paired phone is reachable. It temporarily "
+                  "sets aside matching cached profiles, then restores them. Future renewals "
+                  "use automatic signing on this team. No server runs by default.")
+            if input("Enable automatic renewal on this Mac? [y/N] > ").strip().lower() in ("y", "yes"):
+                run(sys.executable, "-I", "-B", ROOT / "voice-renewal.py", "enable",
+                    state, out / "iPhone/Sill-Voice.ipa")
 
 
 if __name__ == "__main__":
@@ -229,6 +223,8 @@ if __name__ == "__main__":
         main()
     except (EOFError, KeyboardInterrupt):
         raise SystemExit("Cancelled.")
+    except subprocess.TimeoutExpired:
+        raise SystemExit("Xcode did not finish within 15 minutes. Open Xcode and check its account prompts.")
     except subprocess.CalledProcessError as error:
         if HELPER in error.cmd:
             raise SystemExit(error.returncode)

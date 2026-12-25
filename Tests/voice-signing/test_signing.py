@@ -49,7 +49,7 @@ class Signing(unittest.TestCase):
     def test_numbered_choices_stay_on_one_team(self):
         other = sign.Identity("C" * 40, "Apple Development: Another", "B123456789")
         developer_id = sign.Identity("D" * 40, "Developer ID Application: Tester", TEAM)
-        with patch("builtins.input", side_effect=["5", "1", "2", "1"]), contextlib.redirect_stdout(io.StringIO()):
+        with patch("builtins.input", side_effect=["5", "1", "2", "2"]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(sign.select([other, MAC, developer_id, DIST]), (developer_id, DIST))
         with patch("builtins.input", side_effect=["2", "", ""]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(sign.select([other, MAC, DIST]), (other, None))
@@ -57,14 +57,16 @@ class Signing(unittest.TestCase):
             sign.select([DIST])
 
     def test_release_testing_only(self):
-        auto = sign.options(TEAM, DIST, None)
+        auto = sign.options(TEAM)
         self.assertEqual(auto["method"], "release-testing")
         self.assertEqual(auto["destination"], "export")
         self.assertNotIn("signingCertificate", auto)
-        manual = sign.options(TEAM, DIST, "abc")
-        self.assertEqual(manual["provisioningProfiles"], {sign.IOS: "abc"})
-        self.assertEqual(manual["signingCertificate"], DIST.fingerprint)
-        self.assertEqual(manual["signingStyle"], "manual")
+        self.assertEqual(auto["signingStyle"], "automatic")
+        self.assertNotIn("provisioningProfiles", auto)
+
+    def test_default_with_local_distribution_identity(self):
+        with patch("builtins.input", side_effect=["", "", ""]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sign.select([MAC, DIST]), (MAC, None))
 
     def test_device_team_app_certificate_and_expiry(self):
         self.assertTrue(sign.valid_profile(profile(), TEAM, UDID, DIST))
@@ -87,11 +89,16 @@ class Signing(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 sign.verify(path, "B123456789", None, path)
 
-    def test_staged_export(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(sign, "existing_profile", return_value=None), \
+    def test_cached_managed_profile_and_explicit_certificate(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)), \
                 patch.object(sign, "verify") as verify, patch.object(sign, "decode", return_value=profile()), \
                 patch.object(sign, "run") as run, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder)
+            cache = root / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+            cache.mkdir(parents=True)
+            (cache / "managed.mobileprovision").touch()
+            sign.decode.return_value = dict(profile(), UUID="example", IsXcodeManaged=True,
+                                             Name="iOS Team Ad Hoc Provisioning Profile: " + sign.IOS)
             app = root / "export/Payload/Sill.app"
             app.mkdir(parents=True)
             (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": sign.IOS}))
@@ -100,6 +107,10 @@ class Signing(unittest.TestCase):
             self.assertEqual(sign.export(root, root, TEAM, DIST, UDID), app)
             self.assertTrue((root / "iPhone/Sill-Voice.ipa").exists())
             self.assertIn("-allowProvisioningUpdates", run.call_args_list[0].args)
+            exported = sign.info(root / "ExportOptions.plist")
+            self.assertEqual(exported["signingStyle"], "automatic")
+            self.assertNotIn("provisioningProfiles", exported)
+            self.assertNotIn("signingCertificate", exported)
             verify.assert_called_once_with(app, TEAM, DIST, root)
             self.assertEqual(sign.info(root / "profile.plist")["ProvisionedDevices"], [UDID])
 

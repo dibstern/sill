@@ -1,4 +1,4 @@
-"""Select one USB iPhone for the local Sill Voice archive export and install."""
+"""Select one USB iPhone for setup and refresh only that phone via Xcode."""
 
 import datetime
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 UDID = re.compile(r"(?:[a-fA-F0-9]{8}-[a-fA-F0-9]{16}|[a-fA-F0-9]{40})")
 CORE_ID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 TEAM = re.compile(r"[A-Z0-9]{10}")
+BUNDLE = "com.dibstern.sillvoice"
 
 # -exportArchive has no physical run destination. Give Xcode's automatic
 # signing a tiny Debug target with the real bundle ID to register the phone.
@@ -92,16 +93,20 @@ def register(team, udid):
         ], check=True, timeout=300)
 
 
-def device_info(*args):
+def device_info(*args, timeout=30):
     with tempfile.TemporaryDirectory() as folder:
         output = Path(folder) / "result.json"
         subprocess.run(["xcrun", "devicectl", *args, "--json-output", str(output)],
-                       stdout=subprocess.DEVNULL, check=True, timeout=30)
-        return json.loads(output.read_bytes())["result"]
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=timeout)
+        report = json.loads(output.read_bytes())
+        if report.get("info", {}).get("outcome", "success") != "success":
+            raise ValueError("devicectl operation did not succeed.")
+        return report["result"]
 
 
-def phones():
+def phones(*, allow_wifi=False):
     result = {}
+    transports = ("wired", "usb", "localNetwork") if allow_wifi else ("wired", "usb")
     for device in device_info("list", "devices")["devices"]:
         # Xcode 27 (JSON v5) moved device details under properties.
         props = device.get("properties") or {}
@@ -113,7 +118,7 @@ def phones():
         core_id = device.get("identifier")
         if (hw.get("deviceType") != "iPhone" or hw.get("platform") != "iOS"
                 or hw.get("reality", "physical") != "physical"
-                or conn.get("transportType") not in ("wired", "usb")
+                or conn.get("transportType") not in transports
                 or conn.get("pairingState") != "paired"
                 or state.get("developerModeStatus", legacy.get("developerModeStatus")) == "disabled"
                 or not isinstance(udid, str) or not UDID.fullmatch(udid)
@@ -123,6 +128,65 @@ def phones():
         name = "".join(c for c in name if c.isprintable())[:70]
         result[udid.upper()] = (f"{name} (…{udid[-6:]})", core_id)
     return result
+
+
+def reinstall(udid, app, expected_build):
+    """Refresh a previously verified export only on its enrolled, unlocked iPhone.
+
+    The caller verifies the signature, team and provisioning profile. A stale
+    device list alone never suffices. Require a live app query and lock check.
+    """
+    if (not isinstance(udid, str) or not UDID.fullmatch(udid)
+            or not isinstance(expected_build, str) or not expected_build):
+        return "unverified"
+    udid = udid.upper()
+    try:
+        local = plistlib.loads((app / "Info.plist").read_bytes())
+        if local.get("CFBundleIdentifier") != BUNDLE or local.get("CFBundleVersion") != expected_build:
+            return "unverified"
+    except (OSError, ValueError, AttributeError, TypeError, plistlib.InvalidFileException):
+        return "unverified"
+
+    def unlocked(core):
+        lock = device_info("device", "info", "lockState", "--device", core)
+        return lock.get("passcodeRequired") is False and lock.get("unlockedSinceBoot") is not False
+
+    try:
+        current = phones(allow_wifi=True).get(udid)
+        if not current:
+            return "offline"
+        core = current[1]
+        if not unlocked(core):
+            return "offline"
+        # bundleVersion is CFBundleVersion. version is the marketing version.
+        apps = device_info("device", "info", "apps", "--device", core, "--bundle-id", BUNDLE)["apps"]
+        if not isinstance(apps, list) or len(apps) > 1:
+            return "unverified"
+        if not apps:
+            return "different-build"  # Respect removal, including on the same phone.
+        if apps[0].get("bundleIdentifier") != BUNDLE or not apps[0].get("bundleVersion"):
+            return "unverified"
+        if str(apps[0]["bundleVersion"]) != expected_build:
+            return "different-build"
+        # Do not silently retarget an install if a reconnect changed the ID.
+        latest = phones(allow_wifi=True).get(udid)
+        if not latest or latest[1] != core or not unlocked(core):
+            return "offline"
+    except (OSError, subprocess.SubprocessError):
+        return "offline"
+    except (AttributeError, TypeError, KeyError, ValueError):
+        return "unverified"
+
+    try:
+        receipt = device_info("device", "install", "app", "--device", core, str(app.resolve()), timeout=180)
+        installed = receipt["installedApplications"]
+        if isinstance(installed, list) and len(installed) == 1 and installed[0].get("bundleID") == BUNDLE:
+            return "installed"
+        return "unverified"
+    except (OSError, subprocess.SubprocessError):
+        return "failed"
+    except (AttributeError, TypeError, KeyError, ValueError):
+        return "unverified"
 
 
 def require_connected(udid):

@@ -10,4 +10,8 @@ Stop listening ends the microphone turn. Disconnect ends the stream. Revoke a de
 
 The installer reads public certificates and valid signing identities from your Mac Keychain. Xcode uses your selected Apple team and may register the app identifier and the selected device with Apple, including its name and device ID. Temporary device selection files are removed on exit. The signed iPhone app and export logs may contain device identifiers. Keep the Personal folder private. The installer does not upload your keys or signed build to GitHub.
 
+If you enable renewal, a per-user LaunchAgent keeps the selected phone identifier, team, build, expiry, archive and signed app under ~/Library/Application Support/Sill Voice/Renewal. Before export it can move a matching Xcode-managed cached profile into a private backup, restoring it after the attempt or on the next check if interrupted. The agent uses your existing Xcode session. It does not save Apple account passwords or copy signing keys. Disable it with Renew-Voice.command disable.
+
+Optional remote installation shares only the signed app, manifest, icons and landing page through Tailscale Serve for at most 15 minutes. A device signed in as you with the link and network access can download the IPA, including the device identifiers in its embedded profile. Restrict TCP 8746 to your phone. Public certificate logs may identify the Mac's DNS name. The links can appear in Terminal scrollback, Safari history and synced clipboards. The renewal agent never starts sharing automatically.
+
 This preview requires physical-device testing. It has not undergone a security audit or App Review.
