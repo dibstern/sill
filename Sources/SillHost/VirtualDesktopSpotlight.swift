@@ -1,5 +1,8 @@
 // Sill Voice
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Spotlight can remember a position above the top of a shorter Virtual Desktop.
 /// CG and Accessibility both use global points with a top-left origin.
