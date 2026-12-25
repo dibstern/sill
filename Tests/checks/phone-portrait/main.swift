@@ -201,12 +201,20 @@ do {
     check("iPhone SE: row 2 clear of the keyboard (30 pt), the key row 24 pt under it (open question 5)",
           top - (se.inset + l.strip.maxY) == 30 && (se.inset + l.keys.maxY) - top == 24)
 }
+let measuredGaps: [(Phone, CGFloat)] = [(proMax, 95), (pro, 56), (seventeenE, 49)]
+let matchesMeasurements = measuredGaps.allSatisfy { p, gap in
+    let keyboardTop: CGFloat = p.screen.height - p.keyboard! - p.inset
+    let keysBottom: CGFloat = L(size: p.container).keys.maxY
+    return keyboardTop - keysBottom == gap
+}
 check("measured: 95 pt between row 3 and the keyboard on the 18 Pro Max, 56 on the 18 Pro, 49 on the 17e",
-      [(proMax, 95), (pro, 56), (seventeenE, 49)].allSatisfy { p, gap in
-          p.screen.height - p.keyboard! - p.inset - L(size: p.container).keys.maxY == CGFloat(gap) })
-check("with a candidate bar (44 pt more) row 1 is still clear on every phone",
-      [proMax, pro, fifteenPro, seventeenE, mini, se].allSatisfy { p in
-          p.inset + L(size: p.container).row1.maxY < p.screen.height - p.keyboard! - 44 })
+      matchesMeasurements)
+let clearsCandidateBar = [proMax, pro, fifteenPro, seventeenE, mini, se].allSatisfy { p in
+    let rowBottom: CGFloat = p.inset + L(size: p.container).row1.maxY
+    let candidateTop: CGFloat = p.screen.height - p.keyboard! - 44
+    return rowBottom < candidateTop
+}
+check("with a candidate bar (44 pt more) row 1 is still clear on every phone", clearsCandidateBar)
 do {
     let l = L(size: duoOuter.container), h = duoOuter.container.height
     check("the Duo's outer display: row 1 ends at 384, rows 2 and 3 at 462 and 516",
