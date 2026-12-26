@@ -137,9 +137,68 @@ jobs:
           Tests/checks/update-install/run.sh
           Tests/checks/test-host/run.sh
 
+  spaceman:
+    name: Test and package Spaceman display exclusions
+    if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/skydive-voice'
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anomalyco/spaceman
+          ref: ae54efb78153b3f5395e11de373b56b4b71718f5
+          path: upstream
+          persist-credentials: false
+      - name: Apply display exclusion and test window management
+        working-directory: upstream
+        run: |
+          test "$(uname -m)" = arm64
+          cmp LICENSE ../Packaging/Spaceman/LICENSE
+          git apply --check ../Packaging/Spaceman/sill-voice.patch
+          git apply ../Packaging/Spaceman/sill-voice.patch
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+          cargo test --locked -p spaceman --lib
+      - name: Build separate Apple silicon companion
+        working-directory: upstream
+        run: |
+          SPACEMAN_RELEASE_UNSIGNED=1 scripts/build-app.sh
+          app=target/Spaceman.app
+          codesign --force --sign - "$app/Contents/MacOS/spaceman"
+          codesign --force --sign - "$app/Contents/MacOS/spaceman-agent"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Test personal signing and package companion
+        id: package
+        run: |
+          out="$RUNNER_TEMP/Spaceman-Voice"
+          mkdir -p "$out"
+          ditto upstream/target/Spaceman.app "$out/Spaceman.app"
+          cp Packaging/Spaceman/{Sign-Spaceman.command,LICENSE,README.md,sill-voice.patch} "$out/"
+          git -C upstream rev-parse HEAD > "$out/UPSTREAM"
+          echo "$GITHUB_SHA" > "$out/COMMIT"
+          cd "$RUNNER_TEMP"
+          ditto -c -k --keepParent --sequesterRsrc Spaceman-Voice Spaceman-Voice-Mac.zip
+          shasum -a 256 Spaceman-Voice-Mac.zip > Spaceman-Voice-Mac.zip.sha256
+          echo "digest=$(cut -d' ' -f1 Spaceman-Voice-Mac.zip.sha256)" >> "$GITHUB_OUTPUT"
+          bash "$out/Sign-Spaceman.command" --test-adhoc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Spaceman-Voice-Mac
+          path: |
+            ${{ runner.temp }}/Spaceman-Voice-Mac.zip
+            ${{ runner.temp }}/Spaceman-Voice-Mac.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   preview:
     name: Publish Sill Voice ${{ needs.apple.outputs.digest }}
-    needs: [apple, compatibility]
+    needs: [apple, compatibility, spaceman]
     if: >-
       github.repository == 'dibstern/sill' && github.event_name == 'push' &&
       github.ref == 'refs/heads/skydive-voice' && contains(github.event.head_commit.message, '[voice-preview]')
@@ -155,8 +214,11 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Sill-Voice-Apple
           sha256sum --check Sill-Voice-Apple.zip.sha256
           test "$(cut -d' ' -f1 Sill-Voice-Apple.zip.sha256)" = "${{ needs.apple.outputs.digest }}"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Spaceman-Voice-Mac
+          test "$(sha256sum Spaceman-Voice-Mac.zip | cut -d' ' -f1)" = "${{ needs.spaceman.outputs.digest }}"
+          sha256sum Spaceman-Voice-Mac.zip > Spaceman-Voice-Mac.zip.sha256
           tag="voice-preview-$GITHUB_RUN_NUMBER"
-          gh release create "$tag" Sill-Voice-Apple.zip Sill-Voice-Apple.zip.sha256 \
+          gh release create "$tag" Sill-Voice-Apple.zip Sill-Voice-Apple.zip.sha256 Spaceman-Voice-Mac.zip Spaceman-Voice-Mac.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Sill Voice • personal preview $GITHUB_RUN_NUMBER" \
-            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Read VOICE.md before use. Personal preview only. Requires hardware verification. Not a notarized or App Store release."
+            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Automatic voice recovery. Optional separate Spaceman build for Apple silicon excludes the Sill Voice displays. See [setup](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#using-spaceman). Personal preview only. Requires hardware verification. Not a notarized or App Store release."

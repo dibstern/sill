@@ -1267,6 +1267,10 @@ final class StreamClient: ObservableObject {
         _ = deviceFiles
         sound.setMuted(soundMuted)
         sound.onRouteMuted = { [weak self] in self?.headphonesOut() }
+        skydiveVoice.onTurnEnded = { [weak self] in
+            guard let self, !self.skydiveVoice.phase.active, self.connection != nil else { return }
+            self.filesMovesResume()
+        }
         // The picture's window going away and coming back (KeyframeRecovery).
         observePictureActivation()
     }
@@ -2435,8 +2439,8 @@ final class StreamClient: ObservableObject {
         moveCheck = nil
         guard connected, connectedDirectly, sessionListed, moving == nil, connection != nil,
               let mac = macs.first(where: { $0.name == hostName && $0.route == .network }) else { return }
-        // A transfer of files belongs to this connection: the move waits for its end (`filesMovesResume`).
-        guard !DeviceFilesCopy.movesWait(out: fileOut, incoming: fileIn) else { return }
+        // Transfers and voice belong to this socket. Reconsider elective upgrades when both finish.
+        guard !skydiveVoice.phase.active, !DeviceFilesCopy.movesWait(out: fileOut, incoming: fileIn) else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let decision = DiscoveryPolicy.moveToNetwork(listedSince: sightings.since[mac.name], lastAttempt: lastMoveAttempt,
                                                      refusedListing: refusedListing, now: now)
@@ -2507,8 +2511,8 @@ final class StreamClient: ObservableObject {
         homeMoveRows = homeMoveRows.keeping(listed: Set(macs.filter { $0.route == .network }.map(\.id)))
         guard connected, let s = session, s.route.isRemote, s.why != .connectRemotely, sessionListed, moving == nil, !sessionDead,
               connection != nil, homeInfo.latest != nil, let id = s.macID, let saved = savedMac(id) else { return }
-        // A transfer of files belongs to this connection: the move home waits for its end.
-        guard !DeviceFilesCopy.movesWait(out: fileOut, incoming: fileIn) else { return }
+        // Keep the current authenticated socket while a transfer or voice turn is active.
+        guard !skydiveVoice.phase.active, !DeviceFilesCopy.movesWait(out: fileOut, incoming: fileIn) else { return }
         // Every network row whose tag names the session's saved Mac, by row: one not refused, at a door
         // that speaks TLS, dialed pinned to the saved Mac's key, never plain, never an ask (a plain door
         // is passed over; a Mac that removed this device or has a new key keeps the session remote).
@@ -2936,12 +2940,19 @@ final class StreamClient: ObservableObject {
     /// Mac's settings come again on this connection (the ledger's rule 7), the Desktop rule starts
     /// over, and the panel gives the first state its two seconds. Main thread.
     private func finishMove(_ c: NWConnection, kind: MoveKind, kept: [(header: StreamHeader, payload: Data)]) {
-        moving = nil
         // The session this move was for must still run: over AWDL for a move from AWDL (a direct
         // session that ended meanwhile reconnects by itself, to the network row), not over it for
         // `followBestPath`'s, and through the remote door for the move home.
         guard connected, let old = connection, connectedDirectly == (kind == .fromDirect),
-              kind != .fromRemote || session?.route.isRemote == true else { c.cancel(); return }
+              kind != .fromRemote || session?.route.isRemote == true else { moving = nil; c.cancel(); return }
+        // A tap on Start can race an upgrade already in flight. Leave recovery
+        // moves alone if the cable or previous session has actually gone away.
+        if kind != .toWifi, !sessionDead, old.state == .ready, skydiveVoice.phase.active {
+            moveEnded(c)
+            c.cancel()
+            return
+        }
+        moving = nil
         // From here `c` is the session's: the old connection's pings and one-second windows stop at
         // their next turn, since each checks that it is still `connection`, and its read loop goes on
         // only until the fence's pong (`deliver`), or stops at once without a fence.
@@ -3187,8 +3198,8 @@ final class StreamClient: ObservableObject {
             }
         case .moveTo(.wired, let interface):
             guard let mac = macs.first(where: { $0.name == hostName && $0.route == .network }), let wired = wiredDial(for: mac) else { return }
-            // A move up while a transfer of files runs waits for its end; a path gone never waits.
-            guard !DeviceFilesCopy.movesWait(out: fileOut, incoming: fileIn) else { return }
+            // A move up can wait for voice or files. A lost path must still reconnect immediately.
+            guard !skydiveVoice.phase.active, !DeviceFilesCopy.movesWait(out: fileOut, incoming: fileIn) else { return }
             #if DEBUG
             lastKept = nil
             print(input.upFailures > 0 ? "path: the cable is still listed: moving the session to \(interface) again (\(input.upFailures) did not complete)"
@@ -3207,7 +3218,7 @@ final class StreamClient: ObservableObject {
         }
     }
 
-    /// A transfer of files ended: the moves it held (`OutgoingFiles.holdsMoves`) look again. Main thread.
+    /// A file transfer or voice turn ended. Re-evaluate the paths on the main thread.
     func filesMovesResume() {
         guard connected else { return }
         moveToNetworkIfListed()

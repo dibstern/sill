@@ -42,6 +42,7 @@ protocol SkydiveOutput: AnyObject {
     func write(_ pcm: Data) -> Bool
     func clearAudio() -> Bool
     @discardableResult func stop() -> Bool
+    func recover(onRecovered: @escaping @MainActor () -> Void)
 }
 
 /// One authenticated connection owns the microphone, even if a second connection
@@ -49,7 +50,7 @@ protocol SkydiveOutput: AnyObject {
 @MainActor
 package final class SkydiveHost {
     typealias ID = ObjectIdentifier
-    package enum State: Equatable { case idle, starting, listening, muted, checkMicrophone }
+    package enum State: Equatable { case idle, starting, listening, muted, recovering, checkMicrophone }
 
     package private(set) var enabled = false
     package private(set) var state = State.idle {
@@ -78,7 +79,7 @@ package final class SkydiveHost {
     package func setEnabled(_ value: Bool) {
         guard value != enabled else { return }
         enabled = value
-        if value && state == .checkMicrophone { state = .idle }
+        // A permission change cannot clear an outstanding microphone safety check.
         refresh()
     }
 
@@ -88,26 +89,40 @@ package final class SkydiveHost {
 
     func leave(_ id: ID) {
         peers.remove(id)
-        if owner == id { finish(.idle) }
+        if owner == id {
+            print("Skydive: owner disconnected, ending the voice turn.")
+            finish(.idle)
+        }
     }
 
     func refresh(interrupted: Bool = false) {
         if interrupted || !available { finish(.idle) }
         for id in peers where trusted(id) {
-            if owner != id { send(available ? .ready : .disabled, id) }
+            if owner != id { send(availability, id) }
         }
     }
 
-    private var available: Bool { enabled && unlocked() && state != .checkMicrophone }
+    // Only a locally disabled preference warrants telling a peer to change Mac permissions.
+    private var availability: SkydivePacket {
+        guard enabled else { return .disabled }
+        guard unlocked() else { return .issue(.macLocked) }
+        if state == .recovering { return .issue(.recovering) }
+        if state == .checkMicrophone { return .issue(.checkMicrophone) }
+        return .ready
+    }
+
+    private var available: Bool { availability == .ready }
 
     func receive(_ packet: SkydivePacket, from id: ID, arrivedUnlocked: Bool, at arrival: TimeInterval) {
         guard trusted(id) else { leave(id); return }
         if packet == .probe { peers.insert(id) }
         guard peers.contains(id) else { return }
         guard available, arrivedUnlocked else {
-            if owner == id { finish(.disabled) }
-            else if packet == .probe || packet == .start || packet == .stop || packet == .mute || packet == .resume {
-                send(.disabled, id)
+            // A queued command may predate an unlock. Reject it without latching a stale lock.
+            if owner == id { finish(.idle) }
+            else if available && packet == .start { send(.failed, id); return }
+            if packet == .probe || packet == .start || packet == .stop || packet == .mute || packet == .resume {
+                send(availability, id)
             }
             return
         }
@@ -165,16 +180,25 @@ package final class SkydiveHost {
             }
         case .pcm(let bytes):
             guard owner == id, state == .listening else { return }
-            guard time < deadline, time - arrival < 0.3, bytes.count == SkydivePacket.byteCount,
-                  output.write(bytes) else { finish(.failed); return }
+            guard time < deadline else { finish(.failed); return }
+            // Drop late speech without playing it or renewing the lease. A single
+            // scheduler hitch should not disconnect a stream with fresh audio behind it.
+            guard time - arrival < 0.3 else { return }
+            guard bytes.count == SkydivePacket.byteCount, output.write(bytes) else { finish(.failed); return }
             deadline = arrival + 1.5
         default: break
         }
     }
 
     func check() {
+        if state == .recovering, now() >= deadline {
+            state = .checkMicrophone
+            print("Skydive: still waiting for verified mute or Skydive exit. The phone microphone is off.")
+            refresh()
+            return
+        }
         guard let id = owner else { return }
-        guard trusted(id), available else { finish(.disabled); return }
+        guard trusted(id), available else { finish(availability); return }
         if now() >= deadline { finish(state == .starting ? .issue(.timedOut) : .failed) }
     }
 
@@ -187,12 +211,29 @@ package final class SkydiveHost {
         watchdog?.cancel()
         watchdog = nil
         let clean = alreadyStopped ?? output.stop()
-        state = clean ? .idle : .checkMicrophone
-        if peers.contains(id), trusted(id) { send(clean ? response : .issue(.checkMicrophone), id) }
-        if !clean {
-            // Do not allow another turn until the Mac user checks the mic and
-            // explicitly switches voice off and on again.
-            for peer in peers where trusted(peer) { send(.disabled, peer) }
+        // End capture even on an older client that cannot decode a recovery status.
+        if peers.contains(id), trusted(id) { send(response, id) }
+        if clean { state = .idle; return }
+
+        let attempt = generation
+        state = .recovering
+        print("Skydive: phone audio stopped. Verifying mute before restoring Mac input.")
+        deadline = now() + 3
+        refresh()
+        watchdog = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, self.generation == attempt else { return }
+            self.check()
+        }
+        output.recover { [weak self] in
+            guard let self, self.generation == attempt,
+                  self.state == .recovering || self.state == .checkMicrophone else { return }
+            self.watchdog?.cancel()
+            self.watchdog = nil
+            self.state = .idle
+            print("Skydive: microphone safety check complete.")
+            // Re-evaluate consent, lock and trust on the live sockets only.
+            self.refresh()
         }
     }
 }

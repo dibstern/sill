@@ -56,9 +56,13 @@ private enum SkydiveApp {
 
     @MainActor
     static func valid(_ app: NSRunningApplication) -> Bool {
+        !app.isTerminated && app.bundleIdentifier == SkydiveAccess.bundleID && valid(pid: app.processIdentifier)
+    }
+
+    static func valid(pid: pid_t) -> Bool {
         var guest: SecCode?
-        let attributes = [kSecGuestAttributePid as String: NSNumber(value: app.processIdentifier)] as CFDictionary
-        guard let requirement, !app.isTerminated, app.bundleIdentifier == SkydiveAccess.bundleID,
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        guard let requirement,
               SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest else { return false }
         return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
     }
@@ -103,6 +107,8 @@ final class SkydiveBridge {
     private var route: VoiceRoute?
     private var application: NSRunningApplication?
     private var observation: Task<Void, Never>?
+    private var pendingStop: VoiceStop?
+    private var recovery: Task<Void, Never>?
     private var listening = false
     private var requested = false
     private var sawActivation = false
@@ -110,6 +116,7 @@ final class SkydiveBridge {
     func start(authorized: @escaping @MainActor () -> Bool,
                onListening: @escaping @MainActor () -> Void,
                onStopped: @escaping @MainActor (SkydivePacket.Issue?, Bool) -> Void) {
+        guard pendingStop == nil else { onStopped(.checkMicrophone, false); return }
         observation = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
@@ -212,38 +219,115 @@ final class SkydiveBridge {
         return listening && application?.isTerminated == false && route.valid
     }
 
-    /// Tear down phone audio before doing any AX work. If mute cannot be confirmed, keep the
-    /// virtual input selected rather than accidentally giving a still-live session the room mic.
+    /// Silence the phone immediately, even on quit. Keep the stopped route (including the
+    /// original input) until we have positive confirmation that it is safe to restore it.
     @discardableResult
     func stop() -> Bool {
+        guard pendingStop == nil else { return false }
         observation?.cancel()
         observation = nil
+        listening = false
         guard let route else { application = nil; return true }
         route.silence()
-        self.route = nil
-        defer {
-            listening = false
-            requested = false
-            sawActivation = false
-            application = nil
-        }
-        if requested, let app = application, !app.isTerminated {
-            let pid = app.processIdentifier
-            guard let button = Launcher.read(pid) else { return false }
-            if button.state == .muted {
-                // A Start just pressed can still be in flight. Never restore the room mic during it.
-                guard sawActivation else { return false }
-            } else {
-                // The AX action can finish just before the label updates. Re-read, never press twice.
-                guard button.press() else { return false }
-                let deadline = ContinuousClock.now + .milliseconds(120)
-                while Launcher.read(pid)?.state != .muted {
-                    guard ContinuousClock.now < deadline else { return false }
-                    Thread.sleep(forTimeInterval: 0.015)
+        let stop = VoiceStop(sawActivation: sawActivation, requested: requested)
+        pendingStop = stop
+        guard let app = application, !app.isTerminated else { return restoreInput() }
+        // Try to mute once even if the process is about to exit. Never poll the
+        // main thread here. The phone may be reconnecting on another interface.
+        guard SkydiveAccess.granted else { return false }
+        return completeStop(stop.inspect(app.processIdentifier))
+    }
+
+    /// Only one observer can own teardown. It cannot start Skydive, reveal the launcher,
+    /// open a microphone or accept speech. Keep checking after a lock or sleep/wake.
+    func recover(onRecovered: @escaping @MainActor () -> Void) {
+        guard pendingStop != nil, recovery == nil else { return }
+        recovery = Task { @MainActor [weak self] in
+            var delay = 40
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self else { return }
+                if await self.retryStop() {
+                    self.recovery = nil
+                    onRecovered()
+                    return
                 }
+                delay = min(2_000, delay * 2)
             }
         }
-        return route.restore()
+    }
+
+    private func retryStop() async -> Bool {
+        guard let stop = pendingStop else { return false }
+        guard let app = application, !app.isTerminated else { return restoreInput() }
+        guard SkydiveAccess.granted else { return false }
+        let pid = app.processIdentifier
+        let result = await Task.detached(priority: .utility) { stop.inspect(pid) }.value
+        return !Task.isCancelled && completeStop(result)
+    }
+
+    private func completeStop(_ result: (stop: VoiceStop, mutedAt: ContinuousClock.Instant?)) -> Bool {
+        pendingStop = result.stop
+        // A sleep or a stalled main actor can make an otherwise good observation stale.
+        guard let muted = result.mutedAt, muted.duration(to: .now) < .milliseconds(300) else { return false }
+        return restoreInput()
+    }
+
+    private func restoreInput() -> Bool {
+        guard route?.restore() == true else { return false }
+        self.route = nil
+        requested = false
+        sawActivation = false
+        application = nil
+        pendingStop = nil
+        return true
+    }
+}
+
+/// The AX button is a toggle. An AX timeout can mean the action happened but the UI
+/// has not caught up. Retry observation, never the action. Do not press a button that
+/// appears much later (e.g. someone starting an unrelated turn after waking the Mac).
+private struct VoiceStop: Sendable {
+    enum Action { case wait, mute, restore }
+    private let began = ContinuousClock.now
+    private var activationPending: Bool
+    private var mayMute: Bool
+
+    init(sawActivation: Bool, requested: Bool = true) {
+        // The user could have started their own turn while the route was changing
+        // but before Sill Voice pressed Speak. In that case only observe.
+        activationPending = requested && !sawActivation
+        mayMute = requested
+    }
+
+    mutating func observe(_ state: Launcher.State?, elapsed: Duration) -> Action {
+        guard let state else { return .wait }
+        if state == .muted {
+            // A Start just pressed can still be in flight. A pre-start idle label
+            // is insufficient, regardless of how much time has elapsed.
+            guard !activationPending else { return .wait }
+            mayMute = false
+            return .restore
+        }
+        activationPending = false
+        guard mayMute, elapsed < .seconds(5) else { return .wait }
+        mayMute = false
+        return .mute
+    }
+
+    func inspect(_ pid: pid_t) -> (stop: VoiceStop, mutedAt: ContinuousClock.Instant?) {
+        guard SkydiveApp.valid(pid: pid) else { return (self, nil) }
+        var next = self
+        let button = Launcher.read(pid)
+        switch next.observe(button?.state, elapsed: began.duration(to: .now)) {
+        case .wait: return (next, nil)
+        case .mute:
+            // One immediate confirmation can finish a synchronous app quit. If the
+            // label is stale or AX timed out, only the async observer continues.
+            guard button?.press() == true, Launcher.read(pid)?.state == .muted else { return (next, nil) }
+            return (next, .now)
+        case .restore: return (next, .now)
+        }
     }
 }
 
@@ -418,6 +502,7 @@ private final class VoiceRoute {
         output.stopHardware()
         output.deallocateRenderResources()
         output.outputProvider = nil
+        samples.clear()
     }
 
     // An immediate cancel can race the asynchronous switch. Queue a restore even

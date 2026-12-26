@@ -116,14 +116,59 @@ struct Checks {
         voice.attach(mac, mac: saved)
         voice.receive(.ready, from: other)
         expect(.hidden, [.probe])
+        clock.advance(0.75)
+        expect(.hidden, [.probe])
+        clock.advance(12)
+        expect(.hidden, [.probe]) // bounded retries even when the peer doesn't support voice
+        voice.toggle()
+        expect(.hidden, [.probe])
+        precondition(voice.warning != nil)
         reply(.ready)
         reply(.listening)
+        expect(.ready)
+        precondition(voice.warning == nil)
+
+        // Asynchronous host cleanup and lock updates can arrive before any attempt,
+        // or interrupt a live one. There is no setup alert or automatic microphone restart.
+        let unavailable: [(SkydivePacket, SkydiveVoice.Phase, String)] = [
+            (.issue(.recovering), .recovering, "finishing"),
+            (.issue(.checkMicrophone), .checkMicrophone, "quit Skydive"),
+            (.issue(.macLocked), .macLocked, "Unlock"),
+            (.disabled, .disabled, "Allow Skydive Voice")
+        ]
+        for (status, phase, detail) in unavailable {
+            reply(status)
+            reply(.idle)
+            reply(.listening)
+            voice.receive(.ready, from: other)
+            expect(phase)
+            precondition(!phase.active && voice.warning == nil)
+            voice.microphone()
+            expect(phase, [.probe])
+            reply(status)
+            precondition(voice.warning?.contains(detail) == true)
+            reply(.ready)
+            expect(.ready)
+            precondition(voice.warning == nil)
+            start()
+            reply(status)
+            reply(.listening)
+            expect(phase)
+            reply(.ready)
+            expect(.ready)
+        }
+
+        voice.toggle()
+        expect(.requesting)
+        reply(.issue(.macLocked))
+        reply(.ready)
+        AVAudioApplication.grant(true) // old permission callback can't restart after unlock
         expect(.ready)
 
         // Each reply ends only an active attempt on this socket, gives a specific action,
         // and prevents a stale listening confirmation from opening the microphone.
         var diagnostics = Set<String>()
-        for issue in SkydivePacket.Issue.allCases {
+        for issue in SkydivePacket.Issue.allCases where !unavailable.contains(where: { $0.0 == .issue(issue) }) {
             voice.warning = nil
             reply(.issue(issue))
             precondition(voice.warning == nil)
@@ -138,6 +183,10 @@ struct Checks {
             if issue == .protection { precondition(voice.warning!.contains("System & App Protection Override")) }
             if issue == .launcher { precondition(voice.warning!.contains("Control-Space")) }
         }
+        let startupError = voice.warning!
+        reply(.issue(.recovering))
+        reply(.ready)
+        precondition(voice.warning == startupError)
         voice.warning = nil
         voice.toggle()
         AVAudioApplication.grant(true)
@@ -243,19 +292,52 @@ struct Checks {
         clock.advance()
         expect(.stopping, [.stop])
         reply(.idle)
+
+        // Network upgrades can resume only once the turn ends, after the transition,
+        // even when the same status is received multiple times.
+        var ended = 0
+        voice.onTurnEnded = { ended += 1 }
+        start()
+        voice.microphone()
+        reply(.muted)
+        voice.toggle()
+        clock.advance()
+        expect(.stopping, [.mute, .stop])
+        precondition(voice.phase.active && ended == 0)
+        reply(.issue(.recovering))
+        reply(.issue(.recovering))
+        expect(.recovering)
+        precondition(ended == 0)
+        clock.advance()
+        precondition(ended == 1)
+        reply(.ready)
+        expect(.ready)
         start()
         voice.attach(other, mac: saved)
         reply(.ready)
         reply(.listening)
         expect(.hidden, [.stop])
         precondition(other.sent == [.probe])
+        clock.advance(0.163)
+        precondition(ended == 2)
+        voice.receive(.issue(.recovering), from: other)
+        reply(.disabled) // stale socket cannot lock the new path
+        expect(.recovering)
+        clock.advance(3)
+        voice.receive(.issue(.checkMicrophone), from: other)
+        expect(.checkMicrophone)
+        voice.toggle()
+        precondition(voice.warning != nil && other.sent == [.probe, .probe])
         voice.receive(.ready, from: other)
         voice.receive(.listening, from: other)
         expect(.ready)
+        precondition(voice.warning == nil)
+        voice.detach()
+        voice.attach(mac, mac: saved)
         voice.detach()
         clock.advance(10)
-        expect(.hidden)
-        precondition(other.sent == [.probe])
-        print("Skydive phone consent, acknowledgments, audio, mute, timeouts, interruption and handover OK")
+        expect(.hidden, [.probe]) // no retry on detached sockets
+        precondition(other.sent == [.probe, .probe] && ended == 2)
+        print("Skydive phone consent, acknowledgments, audio, mute, recovery, timeouts, interruption and handover OK")
     }
 }

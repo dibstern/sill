@@ -113,10 +113,27 @@ package final class StreamCoordinator {
     /// `--virtual-display`, or the app's setting. Every branch this adds is behind this flag;
     /// without it the coordinator behaves as before. It changes only inside `select` (`adopt`).
     private var virtualDisplay: Bool { config.virtualDisplay }
-    package static var spacemanRunning: Bool {
-        SpacemanCapture.running { bundle in
-            NSRunningApplication.runningApplications(withBundleIdentifier: bundle).contains { !$0.isTerminated }
+    private static var tiler: SpacemanCapture.Integration {
+        let versions: [String?] = SpacemanCapture.bundleIDs.flatMap { bundle in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+        }.filter { !$0.isTerminated }.map { app -> String? in
+            guard let url = app.bundleURL?.appendingPathComponent("Contents/Info.plist"),
+                  let data = try? Data(contentsOf: url),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { return nil }
+            return info["SillVoiceDisplayExclusion"] as? String
         }
+        return SpacemanCapture.integration(versions)
+    }
+    package static var spacemanNote: String? {
+        switch tiler {
+        case .absent: return nil
+        case .stock: return "Spaceman active · windows stream in place"
+        case .excludesVoice: return "Spaceman ignores Sill Voice displays"
+        }
+    }
+    private var tilerManagesWindow: Bool {
+        SpacemanCapture.managesWindow(Self.tiler, staging: virtualDisplay && stage.disabledReason == nil)
     }
     private var windowMode: SpacemanCapture.Mode = .normal
     /// This process runs NSApplication's event loop (the app always, the CLI under
@@ -2610,7 +2627,7 @@ package final class StreamCoordinator {
     /// (`restoreFits`, issue #57). None once the host is shutting down: nothing would put it back.
     private func fitToViewport(_ window: SCWindow) -> CGSize? {
         // Aa or a rotation can arrive before the next catalog poll notices a tiler launch.
-        guard windowMode.permitsWindowChanges, !Self.spacemanRunning else { return nil }
+        guard windowMode.permitsWindowChanges, Self.tiler == .absent else { return nil }
         guard !shuttingDown, let v = viewport, let textScale = v.scale, textScale > 0, v.width > 0, v.height > 0 else { return nil }
         let target = CGSize(width: (v.width / textScale).rounded(), height: (v.height / textScale).rounded())
         let current = Self.liveBounds(of: window.windowID)?.size ?? window.frame.size
@@ -2861,7 +2878,7 @@ package final class StreamCoordinator {
         // all, kept through a restart that keeps it (a window picked, a rotation, a resize).
         judgeLinks(source == .none ? nil : LinkJudge.Quality(bitrate: bitrate, fps: fps, captureScale: Double(captureScale)))
         let comeForward = bringForward || cameHome
-        let usesTiler = Self.isWindow(source) && Self.spacemanRunning
+        let usesTiler = Self.isWindow(source) && tilerManagesWindow
         let mode = SpacemanCapture.mode(window: Self.isWindow(source), running: usesTiler)
         let priorMode = windowMode
         windowMode = mode
@@ -4068,7 +4085,7 @@ package final class StreamCoordinator {
     private func tilerChanged(for id: CGWindowID) -> Bool {
         guard case .window(let current) = active else { return false }
         return SpacemanCapture.needsRestart(window: id, active: current, mode: windowMode,
-                                            running: Self.spacemanRunning, connected: catalog.clientCount > 0,
+                                            running: tilerManagesWindow, connected: catalog.clientCount > 0,
                                             canAct: lockAllowed.actsOnWindows, busy: switching || shuttingDown)
     }
 
@@ -5863,7 +5880,7 @@ package final class StreamCoordinator {
     /// went through), for Aa's Off, after which the stream restarts at the window's own size.
     @discardableResult
     private func restoreFits(keeping keep: CGWindowID?) -> Bool {
-        if !fits.entries.isEmpty, Self.spacemanRunning {
+        if !fits.entries.isEmpty, Self.tiler != .absent {
             // A newly running tiler has taken over any previously fitted window.
             // Do not overwrite its layout when the stream ends or Aa turns off.
             for id in Array(fits.entries.keys) { _ = fits.take(id) }

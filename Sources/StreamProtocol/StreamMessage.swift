@@ -291,6 +291,7 @@ public enum SkydivePacket: Equatable, Sendable {
         case accessibility = 14, protection = 15, installation = 16, launch = 17, launcher = 18
         case alreadyActive = 19, blackHole = 20, audioRoute = 21, press = 22, confirmation = 23
         case checkMicrophone = 24, timedOut = 25, unverified = 26
+        case recovering = 27, macLocked = 28
     }
     case issue(Issue)
 

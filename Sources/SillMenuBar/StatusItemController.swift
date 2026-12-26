@@ -204,8 +204,8 @@ enum MenuBuilder {
             let note = model.personal.sharing ? "Tap Update on your iPhone" : "Sign both apps here and share privately via Tailscale"
             menu.insert(MenuEntry(kind: .item, title: title, subtitle: note, action: action), at: 1)
         }
-        if StreamCoordinator.spacemanRunning, let index = menu.firstIndex(where: { $0.title == "Virtual Display" }) {
-            menu[index].subtitle = "Spaceman active · windows stream in place"
+        if let note = StreamCoordinator.spacemanNote, let index = menu.firstIndex(where: { $0.title == "Virtual Display" }) {
+            menu[index].subtitle = note
         }
         if let host = model.coordinator, let voice = host.skydive {
             if let remote = model.remote {
@@ -222,8 +222,10 @@ enum MenuBuilder {
             }
             let canChange = voice.enabled || host.canChangeLocalAccess
             var note = canChange ? "Paired devices can speak through BlackHole 2ch" : "Disconnect devices before enabling"
-            if voice.state == .checkMicrophone {
-                note = "Check Skydive and reset the Mac’s default input"
+            if voice.state == .recovering {
+                note = "Phone mic off · confirming Skydive has stopped"
+            } else if voice.state == .checkMicrophone {
+                note = "Show Skydive and mute it, or quit Skydive"
             }
             menu.insert(MenuEntry(kind: .item, title: "Allow Skydive Voice", subtitle: note,
                                   checked: voice.enabled, enabled: canChange, attention: voice.state == .checkMicrophone,
@@ -312,9 +314,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let voice = model.coordinator?.skydive?.state ?? .idle
         if voice != .idle {
             let warning = voice == .checkMicrophone
-            let voiceGlyph: StatusGlyph.State = voice == .muted ? .microphoneMuted : .microphone
-            let label = warning ? "Sill Voice, check Skydive and reset the Mac’s default input"
-                                : voiceGlyph.label
+            let voiceGlyph: StatusGlyph.State = voice == .muted || voice == .recovering ? .microphoneMuted : .microphone
+            let label = warning ? "Sill Voice, show Skydive and mute it, or quit Skydive"
+                                : voice == .recovering ? "Sill Voice, confirming Skydive has stopped" : voiceGlyph.label
             if warning {
                 glyph = nil
                 button.image = Self.attentionImage

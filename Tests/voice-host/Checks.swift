@@ -4,6 +4,8 @@ import Foundation
 private final class FakeOutput: SkydiveOutput {
     var started = 0, writes = 0, clears = 0, stops = 0
     var writeOK = true, clearOK = true, stopOK = true
+    var recovered: (@MainActor () -> Void)?
+    func recover(onRecovered: @escaping @MainActor () -> Void) { recovered = onRecovered }
     var ready: (@MainActor () -> Void)?
     var ended: (@MainActor (SkydivePacket.Issue?, Bool) -> Void)?
     var authorized: (@MainActor () -> Bool)?
@@ -88,6 +90,7 @@ struct Checks {
         host.setEnabled(true)
         precondition(replies[first] == .ready)
         issue(.start, open: false)
+        precondition(replies[first] == .failed)
         issue(.start, delay: 2)
         precondition(output.started == 0)
         issue(.probe, secondPhone: true)
@@ -115,18 +118,25 @@ struct Checks {
         precondition(host.state == .idle && output.writes == 2)
         begin()
         issue(pcm, delay: 0.4)
-        precondition(host.state == .idle && output.writes == 2)
+        precondition(host.state == .listening && output.writes == 2)
+        issue(pcm)
+        precondition(host.state == .listening && output.writes == 3)
+        time += 1.4
+        issue(pcm, delay: 0.4)
+        time += 0.2
+        host.check() // a backlog cannot keep the lease alive
+        precondition(host.state == .idle && output.writes == 3)
         begin()
         unlocked = false
         host.refresh(interrupted: true)
-        precondition(host.state == .idle && replies[first] == .disabled)
+        precondition(host.state == .idle && replies[first] == .issue(.macLocked))
         unlocked = true
         host.refresh()
         precondition(host.state == .idle && replies[first] == .ready)
         begin()
         paired.remove(first)
         issue(pcm)
-        precondition(host.state == .idle && output.writes == 2)
+        precondition(host.state == .idle && output.writes == 3)
         issue(.probe)
         issue(.start)
         precondition(host.state == .idle)
@@ -228,7 +238,7 @@ struct Checks {
         issue(.mute)
         unlocked = false
         host.check()
-        precondition(host.state == .idle && replies[first] == .disabled)
+        precondition(host.state == .idle && replies[first] == .issue(.macLocked))
         unlocked = true
         begin()
         issue(.mute)
@@ -248,11 +258,53 @@ struct Checks {
         begin()
         issue(.mute)
         output.stopOK = false
-        host.stopListening()
-        precondition(host.state == .checkMicrophone && replies[first] == .disabled)
-        time += 1
+        // A 163 ms handover while stop is waiting for Skydive. A new
+        // authenticated peer gets status updates, never the old microphone.
+        let oldRecoveryStart = output.started
+        let oldWrites = output.writes
+        host.leave(first)
+        precondition(host.enabled && host.state == .recovering && replies[second] == .issue(.recovering))
+        let completed = output.recovered!
+        time += 0.163
+        issue(.probe)
+        precondition(replies[first] == .issue(.recovering))
         issue(.start)
-        precondition(host.state == .checkMicrophone)
+        issue(.resume)
+        issue(pcm)
+        precondition(output.started == oldRecoveryStart && output.writes == oldWrites)
+        completed()
+        precondition(host.state == .idle && replies[first] == .ready && replies[second] == .ready)
+        precondition(output.started == oldRecoveryStart)
+        begin()
+        completed() // delayed duplicate
+        precondition(host.state == .listening)
+        output.ended?(.confirmation, false)
+        precondition(host.enabled && host.state == .recovering)
+        time += 3.01
+        host.check()
+        precondition(host.state == .checkMicrophone && replies[first] == .issue(.checkMicrophone))
+        host.setEnabled(false)
+        host.setEnabled(true)
+        issue(.start)
+        precondition(host.state == .checkMicrophone && replies[first] == .issue(.checkMicrophone))
+        unlocked = false
+        output.recovered?()
+        precondition(host.state == .idle && replies[first] == .issue(.macLocked))
+        unlocked = true
+        host.refresh()
+        begin()
+        host.stopListening()
+        host.setEnabled(false)
+        output.recovered?()
+        precondition(!host.enabled && host.state == .idle && replies[first] == .disabled)
+        host.setEnabled(true)
+        begin()
+        host.leave(first)
+        paired.remove(second)
+        replies.removeAll()
+        output.recovered?()
+        precondition(host.state == .idle && replies.isEmpty)
+        print("Skydive late frames, handover, recovery and consent changes OK")
 
         var budget = SkydiveBudget()
         for _ in 0..<12 { precondition(budget.take(pcm, at: 0)) }

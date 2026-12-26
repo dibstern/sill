@@ -17,7 +17,44 @@ private enum OutputChecks {
         return left
     }
 
+    static func checkVoiceStop() {
+        // A device handoff can coincide with the launcher changing its AX labels.
+        // Missing controls and stale labels last much longer than the old 120 ms poll.
+        var handoff = VoiceStop(sawActivation: true)
+        precondition(handoff.observe(nil, elapsed: .zero) == .wait)
+        precondition(handoff.observe(.live, elapsed: .milliseconds(160)) == .mute)
+        precondition(handoff.observe(.live, elapsed: .milliseconds(350)) == .wait)
+        precondition(handoff.observe(nil, elapsed: .milliseconds(600)) == .wait)
+        precondition(handoff.observe(.muted, elapsed: .seconds(1)) == .restore)
+
+        // If Core Audio rejected the restore, a later try needs fresh mic evidence.
+        // The user may have started their own turn in the meantime.
+        precondition(handoff.observe(nil, elapsed: .seconds(2)) == .wait)
+        precondition(handoff.observe(.live, elapsed: .seconds(3)) == .wait)
+        precondition(handoff.observe(.muted, elapsed: .seconds(4)) == .restore)
+
+        var starting = VoiceStop(sawActivation: false)
+        precondition(starting.observe(.muted, elapsed: .zero) == .wait)
+        precondition(starting.observe(.connecting, elapsed: .milliseconds(250)) == .mute)
+        precondition(starting.observe(.live, elapsed: .milliseconds(500)) == .wait)
+        precondition(starting.observe(.muted, elapsed: .seconds(1)) == .restore)
+
+        var wake = VoiceStop(sawActivation: false)
+        precondition(wake.observe(.muted, elapsed: .seconds(60)) == .wait)
+        precondition(wake.observe(.live, elapsed: .seconds(61)) == .wait)
+        precondition(wake.observe(.muted, elapsed: .seconds(62)) == .restore)
+
+        var manual = VoiceStop(sawActivation: true)
+        precondition(manual.observe(.muted, elapsed: .zero) == .restore)
+        precondition(manual.observe(.live, elapsed: .milliseconds(100)) == .wait)
+
+        var unrelated = VoiceStop(sawActivation: false, requested: false)
+        precondition(unrelated.observe(.live, elapsed: .zero) == .wait)
+        precondition(unrelated.observe(.muted, elapsed: .seconds(1)) == .restore)
+    }
+
     static func main() {
+        checkVoiceStop()
         // Never post real events or launch anything in tests. Verify that a cold start,
         // a missing permission or ambiguous AX reads cannot repeatedly toggle the launcher.
         var reveal = Launcher.Reveal()
@@ -80,6 +117,6 @@ private enum OutputChecks {
         }
         list.unsafeMutablePointer.pointee.mNumberBuffers = 1
         precondition(burst.render(32, list.unsafeMutablePointer, step: 1) == kAudio_ParamError)
-        print("Skydive sample format, stereo, interpolation, queue bounds and silence OK")
+        print("Skydive stop recovery, sample format, stereo, interpolation, queue bounds and silence OK")
     }
 }

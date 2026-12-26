@@ -1,11 +1,16 @@
 import Foundation
 
 typealias Capture = SpacemanCapture
-for bundle in ["anomaly.spaceman", "com.kitlangton.spaceman"] {
-    precondition(Capture.running { $0 == bundle })
+precondition(Set(Capture.bundleIDs) == ["anomaly.spaceman", "com.kitlangton.spaceman"])
+precondition(Capture.integration([]) == .absent)
+for markers: [String?] in [[nil], ["0"], ["2"], ["1", nil], ["1", "future"]] {
+    precondition(Capture.integration(markers) == .stock)
 }
-for other in ["Spaceman", "com.example.Spaceman", "anomaly.spaceman.updater", "com.kitlangton.spaceman.fake"] {
-    precondition(!Capture.running { $0 == other })
+precondition(Capture.integration(["1", "1"]) == .excludesVoice)
+for staging in [true, false] {
+    precondition(!Capture.managesWindow(.absent, staging: staging))
+    precondition(Capture.managesWindow(.stock, staging: staging))
+    precondition(Capture.managesWindow(.excludesVoice, staging: staging) == !staging)
 }
 
 // Window staging and Aa fitting are both skipped for a managed window. Desktop

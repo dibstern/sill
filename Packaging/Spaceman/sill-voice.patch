@@ -1,0 +1,607 @@
+diff --git a/README.md b/README.md
+index cea5189..cf2c24b 100644
+--- a/README.md
++++ b/README.md
+@@ -13,6 +13,12 @@ window recovery.
+ > opening Spaceman so two managers do not move the same windows. Keep Spaceman's state directory
+ > intact until Spaceman has paused or quit and restored every parked window.
+
++## Sill Voice compatibility build
++
++This source patch reserves Sill Voice's stage and virtual desktop and leaves other displays
++available for tiling. See [Compatibility](docs/compatibility.md#sill-voice-virtual-displays).
++The upstream downloads below do not include this patch.
++
+ ## Install
+
+ ### Homebrew
+diff --git a/app/Info.plist b/app/Info.plist
+index c49de74..902a739 100644
+--- a/app/Info.plist
++++ b/app/Info.plist
+@@ -2,6 +2,8 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
++    <key>SillVoiceDisplayExclusion</key>
++    <string>1</string>
+     <key>CFBundleDevelopmentRegion</key>
+     <string>en</string>
+     <key>CFBundleDisplayName</key>
+diff --git a/docs/compatibility.md b/docs/compatibility.md
+index abfe6b3..a9ee4e2 100644
+--- a/docs/compatibility.md
++++ b/docs/compatibility.md
+@@ -17,6 +17,14 @@ validation across macOS releases remains experimental; see [Known Limitations](l
+   26, `Device Control and Data Access` on macOS 27.0–27.2, and `System & App Protection Override` on
+   macOS 27.3+, where apps are added via the notification prompt or `+` rather than drag-and-drop).
+
++## Sill Voice virtual displays
++
++This compatibility build recognizes vendor `0x5116` with product and serial `1/1` (stage) or
++`2/2` (desktop). These displays have no Spaceman workspaces. Tiling resumes for a window once
++it returns to a managed display. Other windows of the same app remain eligible throughout.
++Spaceman still accounts for the reserved screens when finding safe parking positions. With
++only Sill Voice displays connected, Spaceman has no tiling target.
++
+ ## Window Eligibility and Classification
+
+ Spaceman observes on-screen normal-level (`kCGWindowLayer = 0`) Accessibility elements with role
+diff --git a/src/app/backend.rs b/src/app/backend.rs
+index 37d1d63..426f8bd 100644
+--- a/src/app/backend.rs
++++ b/src/app/backend.rs
+@@ -409,9 +409,25 @@ impl WorkspaceBackend for MacWorkspaceBackend {
+         window: &crate::PhysicalWindowId,
+         target: crate::Rect,
+     ) -> macos::ApplyOutcome {
++        if macos::sill_voice_write_guard(window, None)() {
++            return macos::ApplyOutcome::Deferred;
++        }
+         macos::set_position_only(window, target)
+     }
+
++    fn set_float_frame(
++        &mut self,
++        window: &crate::PhysicalWindowId,
++        target: crate::Rect,
++    ) -> macos::ApplyOutcome {
++        if macos::sill_voice_write_guard(window, None)() {
++            return macos::ApplyOutcome::Deferred;
++        }
++        macos::set_restore_frame(window, target)
++    }
++
++    // Keep durable restore and re-park operations available. A newly online
++    // display can cover a corner where Spaceman previously hid a window.
+     fn set_restore_frame(
+         &mut self,
+         window: &crate::PhysicalWindowId,
+diff --git a/src/app/cycle.rs b/src/app/cycle.rs
+index 9253b0f..c49293e 100644
+--- a/src/app/cycle.rs
++++ b/src/app/cycle.rs
+@@ -89,6 +89,24 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
+         // One window-server snapshot serves every authoritative-frame check in
+         // this cycle; per-window queries would each copy the full window list.
+         let server_snapshot = self.backend.window_server_frames();
++        if !outputs.sill_voice_screens().is_empty()
++            && let Some(frames) = &server_snapshot
++        {
++            // Release even a temporarily AX-omitted tile before focus-follow,
++            // parking or recovery can pull it back. Leave durable parking
++            // records to the normal re-park path on a display change.
++            for owner in WorkspaceId::all_slots() {
++                for window in self.workspaces.windows(owner) {
++                    if !self.parked.contains_key(&window)
++                        && frames
++                            .get(&window.window_id)
++                            .is_some_and(|&frame| outputs.sill_voice_contains(frame))
++                    {
++                        self.forget_window(owner, &window);
++                    }
++                }
++            }
++        }
+         // A guard lasts until Accessibility reports a different focus, and a
+         // report a focus request in flight explains is no focus change at all:
+         // it must neither switch a display nor rewrite history (#399).
+diff --git a/src/app/cycle/affinity.rs b/src/app/cycle/affinity.rs
+index 9620085..cbfab7b 100644
+--- a/src/app/cycle/affinity.rs
++++ b/src/app/cycle/affinity.rs
+@@ -134,6 +134,21 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
+             let mut app_launch_satisfied = false;
+             let mut launch_claimant = self.sync_pending_launch_claimant(&app.bundle_id, windows);
+             for window in windows {
++                // Either source can lag during a move. Wait for both to agree
++                // the window is back before adopting it again. Never opt out
++                // an entire app just because one of its windows was staged.
++                if !self.parked.contains_key(&window.id)
++                    && (outputs.sill_voice_contains(window.frame)
++                        || server_frames
++                            .get(&window.id.window_id)
++                            .is_some_and(|&frame| outputs.sill_voice_contains(frame)))
++                {
++                    if let Some(owner) = self.workspaces.workspace_of_any(&window.id) {
++                        self.forget_window(owner, &window.id);
++                    }
++                    affinities.insert(window.id.clone(), FrozenWindowAffinity::Ignored);
++                    continue;
++                }
+                 if let Some(ws) = self.heal_reappeared_window(window, visible, server_frames) {
+                     fullscreen_hud = Some(ws);
+                 }
+diff --git a/src/app/displays.rs b/src/app/displays.rs
+index e4abb81..c8d58d6 100644
+--- a/src/app/displays.rs
++++ b/src/app/displays.rs
+@@ -75,11 +75,10 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
+     /// parked window is due a re-park against them.
+     pub(super) fn note_outputs(&mut self, outputs: &macos::DisplayOutputs) {
+         let first_seen = self.displays.known.is_none();
+-        let changed = self
+-            .displays
+-            .known
+-            .as_ref()
+-            .is_some_and(|known| !known.frames().eq(outputs.frames()));
++        let changed = self.displays.known.as_ref().is_some_and(|known| {
++            !known.frames().eq(outputs.frames())
++                || known.sill_voice_screens() != outputs.sill_voice_screens()
++        });
+         if changed {
+             // Keep what went away: a window still sitting there, on no remaining
+             // display, was stranded by the change rather than hidden by its app.
+diff --git a/src/app/parking/write.rs b/src/app/parking/write.rs
+index 5996492..28ec3fe 100644
+--- a/src/app/parking/write.rs
++++ b/src/app/parking/write.rs
+@@ -203,6 +203,11 @@ impl<B: WorkspaceBackend> WorkspaceRuntime<B> {
+         };
+         let frame = server.unwrap_or(ax_frame);
+         let was_parked = self.parked.contains_key(window);
++        if !was_parked
++            && (outputs.sill_voice_contains(frame) || outputs.sill_voice_contains(ax_frame))
++        {
++            return Ok(None);
++        }
+         let displays = outputs.frames().collect::<Vec<_>>();
+         let recovery_frame = if !crate::geometry::shows_on(frame, &displays) && !was_parked {
+             if !crate::geometry::shows_on(frame, self.displays.lost_displays())
+diff --git a/src/app/tests/cross_display.rs b/src/app/tests/cross_display.rs
+index cf70531..b6fa080 100644
+--- a/src/app/tests/cross_display.rs
++++ b/src/app/tests/cross_display.rs
+@@ -917,3 +917,81 @@ fn move_app_retires_confirmed_closed_hidden_window_and_moves_live_siblings() {
+     assert_eq!(transient.workspaces.workspace_of(&window(10)), Some(third));
+     assert!(transient.parked.contains_key(&window(10)));
+ }
++
++#[test]
++fn sill_voice_releases_only_the_staged_window_and_retiles_it_on_return() {
++    let screens = three_outputs();
++    let outputs = macos::DisplayOutputs::from_screens(
++        screens
++            .displays()
++            .iter()
++            .map(|d| (d.clone(), d.frame, d.id == "third-id")),
++    )
++    .unwrap();
++    let staged = window(10);
++    let sibling = window(11);
++    let home = frame(100);
++    let away = frame(2100);
++    let pair = [(staged.clone(), home), (sibling.clone(), frame(525))];
++    let observation = observation_for_windows("com.example.Test", &sibling, &pair);
++
++    for (ax, server) in [(home, away), (away, home), (away, away)] {
++        for floating in [false, true] {
++            let backend = FakeBackend {
++                observation: Some(observation.clone()),
++                frames: [(staged.clone(), ax), pair[1].clone()].into(),
++                server_frames: [(staged.clone(), server)].into(),
++                focused: Some(sibling.clone()),
++                frontmost: Some(sibling.app.clone()),
++                ..FakeBackend::default()
++            };
++            let mut rt = runtime(backend);
++            bind(&mut rt, WorkspaceId::ONE, &sibling);
++            if floating {
++                rt.workspaces.own_floating(staged.clone(), WorkspaceId::ONE);
++            } else {
++                bind(&mut rt, WorkspaceId::ONE, &staged);
++            }
++            rt.cycle(outputs.clone(), &AtomicBool::new(false)).unwrap();
++            assert_eq!(rt.workspaces.workspace_of_any(&staged), None);
++            assert_eq!(rt.workspaces.workspace_of(&sibling), Some(WorkspaceId::ONE));
++            assert_eq!(rt.backend.frames[&staged], ax);
++            assert!(!rt.parked.contains_key(&staged));
++
++            rt.backend.frames.insert(staged.clone(), home);
++            rt.backend.server_frames.clear();
++            rt.cycle(outputs.clone(), &AtomicBool::new(false)).unwrap();
++            assert_eq!(
++                rt.workspaces.workspace_of_any(&staged),
++                Some(WorkspaceId::ONE)
++            );
++        }
++    }
++}
++
++#[test]
++fn sill_voice_precedes_automatic_routes_for_new_windows() {
++    let outputs = macos::DisplayOutputs::from_screens(
++        three_outputs()
++            .displays()
++            .iter()
++            .map(|d| (d.clone(), d.frame, d.id == "third-id")),
++    )
++    .unwrap();
++    let staged = window(10);
++    let away = frame(2100);
++    let backend = FakeBackend {
++        observation: Some(observation(&staged, away)),
++        frames: [(staged.clone(), away)].into(),
++        ..FakeBackend::default()
++    };
++    let config = Config::parse(
++        "version = 1\n[[rules]]\nbundle_id = 'com.example.Test'\naction = 'route'\nworkspace = 2",
++    )
++    .unwrap();
++    let mut rt = runtime_with_config(backend, config);
++    rt.cycle(outputs, &AtomicBool::new(false)).unwrap();
++    assert_eq!(rt.workspaces.workspace_of_any(&staged), None);
++    assert_eq!(rt.backend.frames[&staged], away);
++    assert!(!rt.parked.contains_key(&staged));
++}
+diff --git a/src/macos.rs b/src/macos.rs
+index 25ce57e..bb8e695 100644
+--- a/src/macos.rs
++++ b/src/macos.rs
+@@ -47,6 +47,7 @@ pub use ax::{
+ };
+ #[cfg(feature = "motion")]
+ pub use display_link::{DisplayFrame, DisplayLink, DisplayLinkError};
++pub(crate) use displays::sill_voice_write_guard;
+ pub use displays::{
+     DisplayOutput, DisplayOutputs, DisplayTopology, display_ids, display_sizes, display_topology,
+     displays_asleep, outputs,
+diff --git a/src/macos/apply/frame.rs b/src/macos/apply/frame.rs
+index 6016ff1..9b9a380 100644
+--- a/src/macos/apply/frame.rs
++++ b/src/macos/apply/frame.rs
+@@ -24,19 +24,35 @@ pub(super) fn apply_element(
+             outcome: ApplyOutcome::Applied,
+         };
+     }
++    // The window can move onto the stage even between a resize and the
++    // following position write. A stale retry must not undo Sill's move.
++    let blocked = super::super::displays::sill_voice_write_guard(id, before);
++    let deferred = std::cell::Cell::new(false);
++    let guarded = |send: fn(&AXUIElement, Rect) -> AXError| {
++        if deferred.get() || blocked() {
++            deferred.set(true);
++            AXError::Failure
++        } else {
++            send(window, target)
++        }
++    };
+     let (write, actual) = apply_frame_with(
+         before,
+         target,
+         settings,
+-        || set_size(window, target),
+-        || set_position(window, target),
++        || guarded(set_size),
++        || guarded(set_position),
+         || window_frame(window),
+     );
+     ApplyResult {
+         window: id.clone(),
+         target,
+         actual,
+-        outcome: frame_outcome(write, target, actual, settings.frame_tolerance),
++        outcome: if deferred.get() {
++            ApplyOutcome::Deferred
++        } else {
++            frame_outcome(write, target, actual, settings.frame_tolerance)
++        },
+     }
+ }
+
+diff --git a/src/macos/displays.rs b/src/macos/displays.rs
+index 77a94dc..708d60b 100644
+--- a/src/macos/displays.rs
++++ b/src/macos/displays.rs
+@@ -4,7 +4,7 @@ use std::{collections::HashMap, ptr::NonNull};
+
+ use objc2::{MainThreadMarker, rc::autoreleasepool};
+ use objc2_app_kit::{NSApplication, NSScreen};
+-use objc2_core_foundation::{CFRetained, CFUUID};
++use objc2_core_foundation::{CFRetained, CFUUID, CGRect};
+ use objc2_foundation::{NSArray, NSNumber, ns_string};
+
+ use crate::{DisplaySelector, Rect, geometry::union_rect};
+@@ -14,6 +14,10 @@ use super::SnapshotError;
+ #[link(name = "ApplicationServices", kind = "framework")]
+ unsafe extern "C" {
+     fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> *const CFUUID;
++    fn CGDisplayVendorNumber(display: u32) -> u32;
++    fn CGDisplayModelNumber(display: u32) -> u32;
++    fn CGDisplaySerialNumber(display: u32) -> u32;
++    fn CGDisplayBounds(display: u32) -> CGRect;
+     fn CGDisplayIsBuiltin(display: u32) -> u32;
+     fn CGDisplayIsAsleep(display: u32) -> u32;
+     fn CGGetOnlineDisplayList(
+@@ -23,6 +27,62 @@ unsafe extern "C" {
+     ) -> i32;
+ }
+
++/// Sill Voice's stage and desktop each have a stable identity. Names can
++/// change, and upstream Sill and unrelated virtual monitors must keep tiling.
++fn sill_voice_identity(vendor: u32, product: u32, serial: u32) -> bool {
++    matches!((vendor, product, serial), (0x5116, 1, 1) | (0x5116, 2, 2))
++}
++
++fn sill_voice_display(id: u32) -> bool {
++    // SAFETY: Core Graphics reads scalar properties of an enumerated display ID.
++    unsafe {
++        sill_voice_identity(
++            CGDisplayVendorNumber(id),
++            CGDisplayModelNumber(id),
++            CGDisplaySerialNumber(id),
++        )
++    }
++}
++
++fn sill_voice_owns(screen: Rect, frame: Rect) -> bool {
++    // Sill moves the origin, resizes, then moves again. Between those writes
++    // a large window's center can still fall outside the smaller stage.
++    screen.contains_center(frame)
++        || ((frame.width > screen.width || frame.height > screen.height)
++            && screen.contains(frame.x, frame.y))
++}
++
++/// A frame write can outlive its display snapshot. Recheck on the worker or
++/// apply lane, using Core Graphics only. Only fetch a fresh server frame for
++/// a write while a Sill Voice display is actually online.
++pub(crate) fn sill_voice_write_guard(
++    id: &crate::PhysicalWindowId,
++    before: Option<Rect>,
++) -> impl Fn() -> bool + '_ {
++    let screens: Vec<_> = online_displays()
++        .unwrap_or_default()
++        .into_iter()
++        .filter(|&display| sill_voice_display(display))
++        .map(|display| {
++            // SAFETY: This online display's bounds use the same global coordinates as AX.
++            let bounds = unsafe { CGDisplayBounds(display) };
++            Rect {
++                x: bounds.origin.x.round() as i32,
++                y: bounds.origin.y.round() as i32,
++                width: bounds.size.width.round() as i32,
++                height: bounds.size.height.round() as i32,
++            }
++        })
++        .collect();
++    move || {
++        if screens.is_empty() {
++            return false;
++        }
++        let staged = |frame| screens.iter().any(|&s| sill_voice_owns(s, frame));
++        before.is_some_and(staged) || super::window_server_frame(id).is_some_and(staged)
++    }
++}
++
+ pub(super) fn main_output() -> Result<Rect, SnapshotError> {
+     Ok(outputs()?.main().frame)
+ }
+@@ -84,6 +144,9 @@ pub struct DisplayOutputs {
+     /// to `displays`, when discovered from macOS `NSScreen` or supplied via
+     /// `with_bounds`. `None` when constructed from usable frames alone.
+     bounds: Option<Vec<Rect>>,
++    /// Connected screens reserved for Sill Voice. They have no workspace,
++    /// but parking and stranded-window recovery must respect their bounds.
++    sill_voice: Vec<Rect>,
+     main_index: usize,
+ }
+
+@@ -95,6 +158,7 @@ impl DisplayOutputs {
+         Ok(Self {
+             displays,
+             bounds: None,
++            sill_voice: Vec::new(),
+             main_index,
+         })
+     }
+@@ -110,6 +174,42 @@ impl DisplayOutputs {
+         Ok(outputs)
+     }
+
++    pub(crate) fn from_screens(
++        screens: impl IntoIterator<Item = (DisplayOutput, Rect, bool)>,
++    ) -> Result<Self, SnapshotError> {
++        let mut displays = Vec::new();
++        let mut bounds = Vec::new();
++        let mut sill_voice = Vec::new();
++        let mut excluded_main = false;
++        for (display, screen, excluded) in screens {
++            if excluded {
++                excluded_main |= display.is_main;
++                sill_voice.push(screen);
++            } else {
++                displays.push(display);
++                bounds.push(screen);
++            }
++        }
++        // If only a virtual screen remains, with_bounds reports no main
++        // output. Automatic tiling waits for a manageable screen to return.
++        if excluded_main
++            && let Some(first) = displays.first_mut()
++        {
++            first.is_main = true;
++        }
++        let mut outputs = Self::with_bounds(displays, bounds)?;
++        outputs.sill_voice = sill_voice;
++        Ok(outputs)
++    }
++
++    pub(crate) fn sill_voice_contains(&self, frame: Rect) -> bool {
++        self.sill_voice.iter().any(|&s| sill_voice_owns(s, frame))
++    }
++
++    pub(crate) fn sill_voice_screens(&self) -> &[Rect] {
++        &self.sill_voice
++    }
++
+     #[must_use]
+     pub fn displays(&self) -> &[DisplayOutput] {
+         &self.displays
+@@ -214,12 +314,16 @@ impl DisplayOutputs {
+     }
+
+     /// Each display's full bounds, menu bar and Dock included, or its visible
+-    /// frame when only those were provided.
++    /// frame when only those were provided. Managed screens come first, in
++    /// display order. Append reserved screens for physical visibility checks.
+     #[must_use]
+     pub fn screens(&self) -> Vec<Rect> {
+-        self.bounds
++        let mut screens = self
++            .bounds
+             .clone()
+-            .unwrap_or_else(|| self.frames().collect())
++            .unwrap_or_else(|| self.frames().collect());
++        screens.extend_from_slice(&self.sill_voice);
++        screens
+     }
+
+     #[must_use]
+@@ -247,6 +351,9 @@ impl DisplayOutputs {
+     #[must_use]
+     pub fn display_at(&self, point: (i32, i32)) -> Option<&DisplayOutput> {
+         let (x, y) = point;
++        if self.sill_voice.iter().any(|s| s.contains(x, y)) {
++            return None;
++        }
+         if let Some(bounds) = &self.bounds {
+             if let Some(index) = bounds.iter().position(|rect| rect.contains(x, y)) {
+                 return Some(&self.displays[index]);
+@@ -313,22 +420,25 @@ pub fn outputs() -> Result<DisplayOutputs, SnapshotError> {
+         let screens = NSScreen::screens(marker);
+         let primary_height =
+             primary_screen_height(&screens).ok_or(SnapshotError::MainScreenUnavailable)?;
+-        let mut displays = Vec::with_capacity(screens.count());
+-        let mut bounds = Vec::with_capacity(screens.count());
++        let mut records = Vec::with_capacity(screens.count());
+         for index in 0..screens.count() {
+             let screen = screens.objectAtIndex(index);
+             let frame = screen.frame();
+             let display_id =
+                 screen_display_id(&screen).ok_or(SnapshotError::MainScreenUnavailable)?;
+-            displays.push(DisplayOutput {
++            let display = DisplayOutput {
+                 id: display_uuid(display_id).unwrap_or_else(|| display_id.to_string()),
+                 name: screen.localizedName().to_string(),
+                 frame: screen_output(&screen, primary_height),
+                 is_main: frame.origin.x == 0.0 && frame.origin.y == 0.0,
+-            });
+-            bounds.push(screen_rect(frame, primary_height));
++            };
++            records.push((
++                display,
++                screen_rect(frame, primary_height),
++                sill_voice_display(display_id),
++            ));
+         }
+-        DisplayOutputs::with_bounds(displays, bounds)
++        DisplayOutputs::from_screens(records)
+     })
+ }
+
+@@ -384,7 +494,8 @@ const fn menu_bar_strip(full: Rect, visible: Rect) -> Option<Rect> {
+ #[must_use]
+ pub fn display_topology() -> Option<DisplayTopology> {
+     let displays = online_displays().filter(|displays| !displays.is_empty())?;
+-    let flags = displays.iter().map(|&display_id| {
++    let flags = displays.into_iter().filter(|&id| !sill_voice_display(id));
++    let flags = flags.map(|display_id| {
+         // SAFETY: `CGDisplayIsBuiltin` queries Core Graphics display metadata for a display ID
+         // and returns a `boolean_t` (0 = false, non-zero = true) without taking pointers.
+         unsafe { CGDisplayIsBuiltin(display_id) != 0 }
+@@ -460,6 +571,9 @@ pub fn display_sizes() -> HashMap<String, (u32, (f32, f32))> {
+             .filter_map(|index| {
+                 let screen = screens.objectAtIndex(index);
+                 let display_id = screen_display_id(&screen)?;
++                if sill_voice_display(display_id) {
++                    return None;
++                }
+                 let frame = screen.frame();
+                 let id = display_uuid(display_id).unwrap_or_else(|| display_id.to_string());
+                 Some((
+@@ -570,6 +684,65 @@ mod tests {
+         .unwrap()
+     }
+
++    #[test]
++    fn sill_voice_requires_both_exact_hardware_identities() {
++        assert!(sill_voice_identity(0x5116, 1, 1));
++        assert!(sill_voice_identity(0x5116, 2, 2));
++        for (vendor, product, serial) in [(0x5115, 1, 1), (0x5116, 2, 1), (0x5116, 3, 3)] {
++            assert!(!sill_voice_identity(vendor, product, serial));
++        }
++    }
++
++    #[test]
++    fn sill_voice_preserves_physical_bounds_but_has_no_workspace() {
++        let main = display("m", "Sill Voice", 0, true);
++        let stage = display("s", "Stage", 100, false);
++        let desktop = display("d", "Desktop", 200, false);
++        let other = display("o", "Studio", -100, false);
++        let outputs = DisplayOutputs::from_screens([
++            (main.clone(), main.frame, false),
++            (stage.clone(), stage.frame, true),
++            (desktop.clone(), desktop.frame, true),
++            (other.clone(), other.frame, false),
++        ])
++        .unwrap();
++
++        assert_eq!(outputs.main(), &main);
++        assert_eq!(outputs.secondary(), Some(&other));
++        assert_eq!(outputs.ordered(), vec![&other, &main]);
++        assert_eq!(outputs.display_at((150, 50)), None);
++        assert_eq!(outputs.screens().len(), 4);
++        assert!(outputs.screen_union().contains_center(stage.frame));
++        assert!(outputs.sill_voice_contains(desktop.frame));
++        assert!(!outputs.sill_voice_contains(other.frame));
++        assert!(outputs.sill_voice_contains(Rect {
++            width: 500,
++            ..stage.frame
++        }));
++        let parked = crate::geometry::parked_frame_clear_of(
++            main.frame,
++            &outputs.frames().collect::<Vec<_>>(),
++            &outputs.screens(),
++            main.frame,
++        );
++        assert!(!crate::geometry::shows_on(
++            parked,
++            outputs.sill_voice_screens()
++        ));
++    }
++
++    #[test]
++    fn sill_voice_as_main_yields_to_the_first_remaining_screen() {
++        let stage = display("s", "Stage", 0, true);
++        let other = display("o", "Studio", -100, false);
++        let primary = (stage.clone(), stage.frame, true);
++        assert!(DisplayOutputs::from_screens([primary.clone()]).is_err());
++        let outputs =
++            DisplayOutputs::from_screens([primary, (other.clone(), other.frame, false)]).unwrap();
++        assert_eq!(outputs.main().id, other.id);
++        assert!(outputs.secondary().is_none());
++    }
++
+     #[test]
+     fn selector_for_names_main_secondary_and_every_further_display_by_id() {
+         let outputs = three_displays();

@@ -7,8 +7,19 @@ import Foundation
 enum SpacemanCapture {
     // Anomaly's tiling manager changed identifier after 0.3.0. The unrelated Spaces
     // menu bar app has the same name, so intentionally do not match by process name.
-    static func running(_ hasBundle: (String) -> Bool) -> Bool {
-        hasBundle("anomaly.spaceman") || hasBundle("com.kitlangton.spaceman")
+    static let bundleIDs = ["anomaly.spaceman", "com.kitlangton.spaceman"]
+
+    enum Integration { case absent, stock, excludesVoice }
+
+    /// Check every running instance. A stock copy, unreadable marker, or unknown
+    /// version wins over a compatible copy. This flag never grants access.
+    static func integration(_ versions: [String?]) -> Integration {
+        guard !versions.isEmpty else { return .absent }
+        return versions.allSatisfy { $0 == "1" } ? .excludesVoice : .stock
+    }
+
+    static func managesWindow(_ app: Integration, staging: Bool) -> Bool {
+        app == .stock || (app == .excludesVoice && !staging)
     }
 
     enum Mode: Equatable {

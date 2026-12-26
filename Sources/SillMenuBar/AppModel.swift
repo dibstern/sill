@@ -168,11 +168,8 @@ final class AppModel {
                     c.skydive?.setEnabled(saved?[Self.voiceKey] as? Bool == true)
                 }
                 if let voice = c.skydive {
-                    voice.onChange = { [weak self, weak voice] in
+                    voice.onChange = { [weak self] in
                         guard let self else { return }
-                        if voice?.state == .checkMicrophone {
-                            UserDefaults.standard.removeObject(forKey: Self.voiceKey)
-                        }
                         self.onPresentation?(self.presentation)
                     }
                     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification,

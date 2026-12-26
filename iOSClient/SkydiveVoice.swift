@@ -8,37 +8,57 @@ import SwiftUI
 /// pointer events, no audio or microphone commands can be held and replayed across a path handover.
 final class SkydiveVoice: ObservableObject {
     enum Phase {
-        case hidden, ready, requesting, permitted, starting, listening, muting, muted, resuming, stopping
-        var active: Bool { self != .hidden && self != .ready }
+        case hidden, disabled, macLocked, recovering, checkMicrophone
+        case ready, requesting, permitted, starting, listening, muting, muted, resuming, stopping
+        var unavailable: Bool {
+            switch self {
+            case .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: return true
+            default: return false
+            }
+        }
+        var active: Bool { !unavailable && self != .ready }
         var canCapture: Bool { self == .starting || self == .resuming }
     }
     @Published private(set) var phase: Phase = .hidden
     @Published var warning: String?
+    var onTurnEnded: (() -> Void)?
     private weak var peer: NWConnection?
     private var scene: ScenePhase = .inactive
     private var turn = UUID()
     private var mic: SkydiveInput?
     private var lastFrame: TimeInterval = 0
     private var lastMutedReply: TimeInterval = 0
-    private var hostDisabled = false
 
     func attach(_ connection: NWConnection, mac: SavedMac) {
         guard peer !== connection else { return }
         detach()
         guard let pin = mac.fingerprintData, RemoteTLS.negotiatedALPN(connection) == RemoteTLS.sessionALPN,
               RemoteTLS.peerFingerprint(connection) == pin else { return }
-        hostDisabled = false
         peer = connection
-        send(.probe)
+        probe()
     }
 
     func detach() {
-        guard peer != nil || phase != .hidden else { return }
+        guard peer != nil || phase != .hidden || warning != nil else { return }
         stop()
         peer = nil
-        hostDisabled = false
         warning = nil
         reset(.hidden)
+    }
+
+    /// The first catalog can arrive before the host is ready for voice. Retry only the
+    /// status request and only on the same pinned session, never Start or microphone data.
+    private func probe() {
+        guard let peer else { return }
+        send(.probe)
+        let id = turn
+        for delay in [0.75, 2.25] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak peer] in
+                guard let self, let peer, self.turn == id, self.phase == .hidden,
+                      self.peer === peer, peer.state == .ready else { return }
+                self.send(.probe)
+            }
+        }
     }
 
     func sceneChanged(_ new: ScenePhase) {
@@ -65,7 +85,7 @@ final class SkydiveVoice: ObservableObject {
             phase = .resuming
             send(.resume)
             expire(.resuming, after: 3)
-        case .ready, .hidden: toggle()
+        case .ready, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: toggle()
         case .requesting, .permitted, .starting, .resuming: stop()
         case .muting, .stopping: break
         }
@@ -82,14 +102,23 @@ final class SkydiveVoice: ObservableObject {
         }
     }
 
+    private var availabilityHelp: String? {
+        switch phase {
+        case .hidden:
+            return "Waiting for voice status. Check that the Mac is paired, unlocked and running an up-to-date version of Sill Voice."
+        case .disabled:
+            return "Check that the Mac is unlocked. If Allow Skydive Voice is off in the Mac’s waveform menu, enable it while no devices are connected."
+        case .macLocked: return Self.explain(.macLocked)
+        case .recovering: return Self.explain(.recovering)
+        case .checkMicrophone: return Self.explain(.checkMicrophone)
+        default: return nil
+        }
+    }
+
     func toggle() {
-        if phase == .hidden {
-            if hostDisabled {
-                warning = "Disconnect all Sill Voice devices, then choose Allow Skydive Voice in the Mac’s waveform menu. Leave the Mac unlocked and reconnect."
-            } else {
-                warning = "Voice needs a paired, unlocked Mac running this version of Sill Voice. Enable Allow Skydive Voice on the Mac while disconnected, then reconnect."
-            }
-            send(.probe)
+        if let availabilityHelp {
+            warning = availabilityHelp
+            if peer?.state == .ready { send(.probe) }
             return
         }
         guard phase == .ready else { stop(); return }
@@ -127,19 +156,29 @@ final class SkydiveVoice: ObservableObject {
             expire(.stopping, after: 5)
         case .requesting, .permitted:
             reset(.ready)
-        case .ready, .hidden, .stopping: break
+        case .ready, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone, .stopping: break
         }
+    }
+
+    /// A status can arrive while idle, especially after switching network paths. Show it
+    /// on the toolbar without presenting a setup alert on every device. Dismiss any stale
+    /// explanation when the status changes. Only an explicit new tap can open the mic.
+    private func availability(_ next: Phase) {
+        guard phase != next else { return }
+        // Keep an actionable launch error visible through a quick cleanup.
+        if let availabilityHelp, warning == availabilityHelp { warning = nil }
+        reset(next)
     }
 
     func receive(_ packet: SkydivePacket, from connection: NWConnection) {
         guard peer === connection else { return }
         switch packet {
         case .ready:
-            hostDisabled = false
-            if phase == .hidden { phase = .ready }
-        case .disabled:
-            hostDisabled = true
-            reset(.hidden)
+            if phase.unavailable { availability(.ready) }
+        case .disabled: availability(.disabled)
+        case .issue(.macLocked): availability(.macLocked)
+        case .issue(.recovering): availability(.recovering)
+        case .issue(.checkMicrophone): availability(.checkMicrophone)
         case .muted:
             guard phase == .muting || phase == .muted else { return }
             lastMutedReply = ProcessInfo.processInfo.systemUptime
@@ -153,11 +192,11 @@ final class SkydiveVoice: ObservableObject {
             capture()
         case .issue(let reason):
             guard phase.active else { return }
-            let show = phase != .stopping || reason == .checkMicrophone
+            let show = phase != .stopping
             reset(.ready)
             if show { warning = Self.explain(reason) }
         case .idle, .failed, .busy:
-            guard phase != .hidden else { return }
+            guard !phase.unavailable else { return }
             let hadTurn = phase.active && phase != .stopping
             reset(.ready)
             if hadTurn && packet == .busy {
@@ -193,18 +232,26 @@ final class SkydiveVoice: ObservableObject {
             return "Skydive’s voice button did not respond. Check the launcher and grant Sill Voice control of Skydive on your Mac."
         case .confirmation:
             return "Skydive didn’t confirm listening. Check its Mac microphone permission, use the system default input in Skydive and finish any ChatGPT setup prompts."
+        case .macLocked:
+            return "Unlock the Mac to use Skydive. The microphone will stay off until you tap Start."
+        case .recovering:
+            return "The phone microphone is off. Sill Voice is finishing the previous Skydive session. Tap Start when it turns green."
         case .checkMicrophone:
-            return "Phone audio stopped. Check that Skydive is muted on the Mac before restoring Sound → Input. Disconnect all devices, then switch Allow Skydive Voice off and back on."
+            return "The phone microphone is off. Sill Voice is waiting for Skydive to stop listening. Show its launcher on the Mac and mute it if needed, or quit Skydive. Leave Sound → Input unchanged."
         case .timedOut:
             return "Skydive took too long to start. Check ChatGPT on your Mac for setup prompts and try again."
         }
     }
 
     private func reset(_ next: Phase) {
+        let ended = phase.active && !next.active
         turn = UUID()
         mic?.close()
         mic = nil
         phase = next
+        // Give StreamClient a chance to reconsider a deferred network move after this
+        // transition (including a possible detach) has completed.
+        if ended, let onTurnEnded { DispatchQueue.main.async { onTurnEnded() } }
     }
 
     private func expire(_ expected: Phase, after seconds: Double) {
@@ -221,7 +268,7 @@ final class SkydiveVoice: ObservableObject {
             case .stopping:
                 // Without an answer we no longer know which turn this host is in.
                 self.reset(.hidden)
-                self.send(.probe)
+                self.probe()
             default: self.stop()
             }
         }
@@ -337,24 +384,36 @@ struct SkydiveButtons: View {
     private var phase: SkydiveVoice.Phase { voice.phase }
     private var startTitle: String {
         switch phase {
-        case .hidden, .ready: return "Start"
+        case .hidden, .checkMicrophone: return "Check"
+        case .disabled: return "Off"
+        case .macLocked: return "Locked"
+        case .ready: return "Start"
         case .requesting, .permitted, .starting: return "Cancel"
-        case .stopping: return "Ending"
+        case .recovering, .stopping: return "Ending"
         default: return "Stop"
+        }
+    }
+    private var startIcon: String {
+        switch phase {
+        case .hidden, .recovering: return "hourglass"
+        case .disabled, .macLocked: return "lock.fill"
+        case .checkMicrophone: return "exclamationmark.triangle.fill"
+        case .ready: return "play.fill"
+        default: return "stop.fill"
         }
     }
     private var micTitle: String {
         switch phase {
         case .listening: return "Mute"
         case .muting: return "Muting"
-        case .stopping: return "Mic off"
+        case .stopping, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: return "Mic off"
         case .requesting, .permitted, .starting, .resuming: return "Cancel"
-        case .muted, .hidden, .ready: return "Unmute"
+        case .muted, .ready: return "Unmute"
         }
     }
 
     var body: some View {
-        let startColor: Color = phase == .hidden ? Palette.muted : phase.active
+        let startColor: Color = phase == .checkMicrophone ? .orange : phase.unavailable ? Palette.muted : phase.active
             ? Color(red: 1, green: 0.46, blue: 0.44) : Color(red: 0.31, green: 0.91, blue: 0.65)
         let micColor: Color = phase == .listening ? Color(red: 1, green: 0.46, blue: 0.44)
             : phase == .muted || phase == .muting ? .orange : Palette.barLabel
@@ -366,7 +425,7 @@ struct SkydiveButtons: View {
                       }) {
                 VStack(spacing: 2) {
                     HStack(spacing: 3) {
-                        Image(systemName: phase.active ? "stop.fill" : phase == .hidden ? "lock.fill" : "play.fill")
+                        Image(systemName: startIcon)
                             .font(.system(size: 10, weight: .bold))
                         Text(startTitle).font(.system(size: 13, weight: .bold))
                     }
@@ -378,7 +437,7 @@ struct SkydiveButtons: View {
                 .padding(.horizontal, 2)
             }
             .disabled(phase == .stopping)
-            .accessibilityHint(phase == .hidden ? "Show voice setup instructions." :
+            .accessibilityHint(phase.unavailable ? "Check voice status and show details." :
                 phase.active ? "End the voice session. Screen sharing continues." : "Start listening with this microphone.")
 
             BarButton(open: phase == .listening || phase == .muted, width: width, height: height, radius: radius,
@@ -397,7 +456,7 @@ struct SkydiveButtons: View {
                 .padding(.horizontal, 2)
             }
             .disabled(phase == .stopping || phase == .muting)
-            .accessibilityHint(phase == .hidden ? "Show voice setup instructions." :
+            .accessibilityHint(phase.unavailable ? "Check voice status and show details." :
                 phase == .ready ? "Start Skydive using this iPhone microphone." :
                 phase == .listening ? "Pause the microphone and keep Skydive connected." :
                 phase == .muted ? "Resume sending voice to Skydive." : "Cancel the pending change.")
