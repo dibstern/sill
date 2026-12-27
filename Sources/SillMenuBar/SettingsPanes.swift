@@ -40,7 +40,10 @@ struct SettingsPane: View {
         // follow the host's status, which is pushed, so they poll nothing.
         .task(id: model.visibleSettingsTab == tab) {
             // General on screen: whether the macOS firewall blocks Sill, asked again (FirewallCheck).
-            if model.visibleSettingsTab == tab, tab == .general { model.coordinator?.checkFirewall() }
+            if model.visibleSettingsTab == tab, tab == .general {
+                model.coordinator?.checkFirewall()
+                model.personal.spaceman.refreshInstallation()
+            }
             guard model.visibleSettingsTab == tab, tab != .streaming, tab != .devices, tab != .remoteAccess else { return }
             while !Task.isCancelled {
                 model.permissions.refresh()
@@ -55,7 +58,10 @@ struct SettingsPane: View {
             model.loginItem.refresh()
             if tab == .general { model.updater.refresh() }
             // Back from Terminal with the command run: General's firewall line follows.
-            if model.visibleSettingsTab == tab, tab == .general { model.coordinator?.checkFirewall() }
+            if model.visibleSettingsTab == tab, tab == .general {
+                model.coordinator?.checkFirewall()
+                model.personal.spaceman.refreshInstallation()
+            }
         }
     }
 }

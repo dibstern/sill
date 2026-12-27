@@ -204,7 +204,8 @@ enum MenuBuilder {
             let note = model.personal.sharing ? "Tap Update on your iPhone" : "Sign both apps here and share privately via Tailscale"
             let spaceman = model.personal.spaceman
             menu.insert(MenuEntry(kind: .item, title: title, subtitle: note, enabled: !spaceman.busy, action: action), at: 1)
-            if spaceman.available {
+            spaceman.refreshInstallation()
+            if spaceman.locations.count == 1 {
                 let title = spaceman.busy ? "Updating Spaceman Voice…" : "Update Spaceman Voice"
                 let action: MenuEntry.Action = spaceman.busy ? .showSettingsTab(.general) : .updateSpaceman
                 let note = model.coordinator?.canUpdateCompanion == false ? "Unlock the Mac before updating"

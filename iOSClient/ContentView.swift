@@ -222,6 +222,7 @@ struct ContentView: View {
 ///   -SillPathTest 'wifi=fe80::…%en0:PORT cable=fe80::…%en14:PORT 3:+cable'` moves the session to
 ///   the cable 2 s after the cable is listed, and the host logs "Client connected: …%en14" and
 ///   "Client left: …%en0". The console says what happened ("path: …").
+/// * `-SillConnectCase looking -SillSettings 1` — device settings on the connect screen, with no Mac.
 /// * `-SillSettings 1` — start with Settings open, the whole-screen pane (a real Mac's state under
 ///   `-SillLive 1`; docs/settings-pane-plan.md). The console's `settings: …` line says how it sits
 ///   ("two columns 423.5 pt wide, the Mac's at 16, this device's at 511.5, their scroll views
@@ -955,7 +956,8 @@ struct LayoutHarness: View {
             let options = MockCatalog.connectScreenOptions(c)
             ZStack {
                 Color.black
-                ConnectScreen(client: mock, adding: options.adding, typed: options.typed, scannerOverride: options.scanner)
+                ConnectScreen(client: mock, adding: options.adding, typed: options.typed, scannerOverride: options.scanner,
+                              settingsOpen: spec.settingsOpen)
             }
         } else {
             StreamScreen(client: mock,
@@ -1330,6 +1332,8 @@ enum SettingsScript {
 struct ConnectScreen: View {
     @ObservedObject var client: StreamClient
     @State private var adding: Bool
+    @State private var settingsOpen: Bool
+    @AccessibilityFocusState private var settingsFocused: Bool
     /// The home card's Mac: a tap on its row asked, and the Mac shows its code (`homeAsk`). Kept
     /// through the pairing's end, "Paired with…", while the session after it comes up.
     @State private var homeCard: String?
@@ -1358,7 +1362,9 @@ struct ConnectScreen: View {
         return ConnectionList.storedStyle(styleRaw)
     }
 
-    init(client: StreamClient, adding: Bool = false, typed: Bool = false, scannerOverride: CodeScanner.Mode? = nil) {
+    init(client: StreamClient, adding: Bool = false, typed: Bool = false, scannerOverride: CodeScanner.Mode? = nil,
+         settingsOpen: Bool = false) {
+        _settingsOpen = State(initialValue: settingsOpen)
         self.client = client
         self.scannerOverride = scannerOverride
         _adding = State(initialValue: adding)
@@ -1368,6 +1374,7 @@ struct ConnectScreen: View {
 
     /// A card is up in the rows' place: Add a Mac, or the home card.
     private var carded: Bool { adding || homeCard != nil }
+    private var showingList: Bool { !carded && client.pendingLink == nil }
 
     /// "Pair with Mac mini" over the home card; "Add a Mac" over Add a Mac and an outside link's
     /// confirmation.
@@ -1448,12 +1455,23 @@ struct ConnectScreen: View {
                 if layout.roomAboveFold != nil { Spacer(minLength: 0) }
                 footer(layout)
             }
+            .allowsHitTesting(!settingsOpen)
+            .modifier(HiddenUnderSettings(hidden: settingsOpen))
+            .overlay {
+                if settingsOpen {
+                    let screen = CGSize(width: geo.size.width, height: geo.size.height + geo.safeAreaInsets.bottom)
+                    HostSettingsPanel(client: client, close: closeSettings, scope: .home)
+                        .environment(\.duoFold, layout.fold)
+                        .environment(\.largerPictureOffered, DuoLayout.offersLargerPicture(screen, posture: posture))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                }
+            }
             .duoLog(posture, size: geo.size, screen: "connect screen")
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         // After a session ended while this window recorded (#284): where the movie went, for a moment.
         .overlay(alignment: .top) {
-            if let note = client.recordingNote {
+            if !settingsOpen, let note = client.recordingNote {
                 RecordingNoteView(note: note)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
@@ -1519,11 +1537,22 @@ struct ConnectScreen: View {
             #endif
         }
         .onChange(of: client.status) { _, line in announce(line) }
+        // A link from outside the app or a pairing code arriving while Settings is up takes priority.
+        .onChange(of: showingList, initial: true) { _, showing in
+            if !showing { settingsOpen = false }
+        }
+    }
+
+    private func closeSettings() {
+        withAnimation(.easeInOut(duration: reduceMotion ? 0.2 : SettingsPane.closeSeconds)) {
+            settingsOpen = false
+        }
+        settingsFocused = true
     }
 
     /// Not the idle "Looking for Macs…" lines, which change as the search does.
     private func announce(_ line: String) {
-        guard !line.isEmpty, line != StreamClient.lookingOnNetwork, line != StreamClient.lookingNearby else { return }
+        guard !settingsOpen, !line.isEmpty, line != StreamClient.lookingOnNetwork, line != StreamClient.lookingNearby else { return }
         AccessibilityNotification.Announcement(line).post()
     }
 
@@ -1553,46 +1582,51 @@ struct ConnectScreen: View {
     }
     #endif
 
+    private var heading: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Sill Voice", systemImage: "waveform")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.accent)
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(carded ? .isHeader : [])
+                    .accessibilityFocused($titleFocused)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Reserve both tap targets even with an empty list. Long titles wrap clear of them.
+            if showingList {
+                Button(action: toggleStyle) {
+                    Image(systemName: style == .tiles ? "list.bullet" : "square.grid.2x2")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(style == .tiles ? "Show as list" : "Show as tiles")
+                Button {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: SettingsPane.openSeconds, bounce: 0)) {
+                        settingsOpen = true
+                    }
+                } label: {
+                    Image(systemName: "gearshape")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Settings")
+                .accessibilityHint("Change settings on this \(device).")
+                .accessibilityFocused($settingsFocused)
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(Palette.accent)
+    }
+
     private func column(_ layout: ConnectLayout) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            // Leading, so the title never jumps sideways when the hint, a row or the card widens the
-            // column. Vertically it is still centred (ColumnOverFooter): what adds height moves it up
-            // by half as much. It wraps, never truncates, under the home card ("Pair with" and a
-            // long Mac name).
-            Label("Sill Voice", systemImage: "waveform")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.accent)
-                .padding(.horizontal, 10)
-            Text(title)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10)
-                .accessibilityAddTraits(carded ? .isHeader : [])
-                .accessibilityFocused($titleFocused)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // The switch between rows and tiles: a 44 pt target over the title's line, which it
-                // overhangs above and below (an overlay, so the column is laid out as before it). Always
-                // (Noah, 2026-10-27: "The list/tiles switch should always show"), whichever style is on
-                // and whether or not a Mac is listed; only the card, which takes the title's place, and a
-                // link's confirmation leave it out. #117 showed it for tiles alone while the list was the
-                // default, which with tiles the default left someone with no Mac who chose the list no way
-                // back.
-                .overlay(alignment: .trailing) {
-                    if !carded, client.pendingLink == nil {
-                        Button {
-                            toggleStyle()
-                        } label: {
-                            Image(systemName: style == .tiles ? "list.bullet" : "square.grid.2x2")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Palette.accent)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(style == .tiles ? "Show as list" : "Show as tiles")
-                    }
-                }
+            heading
 
             if let link = client.pendingLink {
                 LinkConfirmation(link: link, pair: {

@@ -50,6 +50,8 @@ struct HostSettingsPanel: View {
     @ObservedObject var client: StreamClient
     /// Done, Esc or ⌘., and the VoiceOver escape gesture.
     let close: () -> Void
+    /// The connect screen opens the same local preferences before the first connection.
+    var scope: SettingsPane.Scope = .stream
     /// Pair This iPad…: the stream screen puts the panel away and covers the stream with the
     /// pairing overlay.
     var pairThisDevice: () -> Void = {}
@@ -176,7 +178,7 @@ struct HostSettingsPanel: View {
     /// Photos' add-only access was refused as the switch went on: the footnote says where to allow it.
     @State private var photosDenied = false
 
-    private var mac: String { client.macName.isEmpty ? "the Mac" : client.macName }
+    private var mac: String { scope == .home || client.macName.isEmpty ? "the Mac" : client.macName }
     /// DEBUG `-SillSettingsEnd 1`: the rows start scrolled to their end, so a photo of a short
     /// screen shows the last groups (Direct Wireless, Away from home, This iPad, Take the Tour, the version);
     /// in the book pose's columns and the laptop pose's pages, each part at its end (the Mac's at Away from
@@ -354,6 +356,7 @@ struct HostSettingsPanel: View {
             if let problem { AccessibilityNotification.Announcement(problem).post() }
         }
         .task(id: client.connectedAt) {
+            guard scope == .stream else { return }
             olderMac = false
             let elapsed = client.connectedAt.map { Date().timeIntervalSince($0) } ?? 0
             if elapsed < 2 { try? await Task.sleep(for: .seconds(2 - elapsed)) }
@@ -386,10 +389,7 @@ struct HostSettingsPanel: View {
         case .oneColumn:
             VStack(spacing: 0) {
                 header(words: nil).inColumn(x: l.header.x - macPage.minX, width: l.header.width)
-                withDisconnect(footBottom: l.footBottom, column: l.mac, scroll: l.macScroll, page: macPage, systemEdges: edges) {
-                    macPart
-                    devicePart
-                }
+                firstPage(l)
             }
             .frame(width: macPage.width, height: macPage.height)
             .paneAt(x: macPage.minX, y: macPage.minY, in: l.size)
@@ -398,10 +398,8 @@ struct HostSettingsPanel: View {
             VStack(spacing: 0) {
                 header(words: l.headerWords).inColumn(x: l.header.x - macPage.minX, width: l.header.width)
                 HStack(alignment: .top, spacing: devicePage.minX - macPage.maxX) {
-                    withDisconnect(footBottom: l.footBottom, column: l.mac, scroll: l.macScroll, page: macPage, systemEdges: edges) {
-                        macPart
-                    }
-                    .frame(width: macPage.width)
+                    firstPage(l)
+                        .frame(width: macPage.width)
                     part(bottom: l.bottom, column: l.device, scroll: l.deviceScroll, systemEdges: edges) { devicePart }
                         .frame(width: devicePage.width)
                 }
@@ -412,9 +410,7 @@ struct HostSettingsPanel: View {
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     header(words: nil).inColumn(x: l.header.x - macPage.minX, width: l.header.width)
-                    withDisconnect(footBottom: l.footBottom, column: l.mac, scroll: l.macScroll, page: macPage, systemEdges: edges) {
-                        macPart
-                    }
+                    firstPage(l)
                 }
                 .frame(width: macPage.width, height: macPage.height)
                 .paneAt(x: macPage.minX, y: macPage.minY, in: l.size)
@@ -423,6 +419,25 @@ struct HostSettingsPanel: View {
                     .paneAt(x: devicePage.minX, y: devicePage.minY, in: l.size)
             }
         }
+    }
+
+    /// On a folded phone, Home puts picture, sound and sharing on the first page and input and app
+    /// preferences on the other. A flat screen keeps both in one scroll view.
+    // Erase just this page boundary. Otherwise the full tree for both scopes gets repeated
+    // in each of three arrangements, at a known Swift type-decoder stack limit on the Duo.
+    private func firstPage(_ l: SettingsPane.Layout) -> AnyView {
+        if scope == .home {
+            return AnyView(part(bottom: l.footBottom, column: l.mac, scroll: l.macScroll, systemEdges: l.systemEdgeEffectHidden) {
+                Footnote(text: "Connect to a Mac to change streaming quality, Virtual Display and other Mac settings.")
+                pictureAndSharing
+                if l.arrangement == .oneColumn { devicePart }
+            })
+        }
+        return AnyView(withDisconnect(footBottom: l.footBottom, column: l.mac, scroll: l.macScroll,
+                                      page: l.page(l.macScroll), systemEdges: l.systemEdgeEffectHidden) {
+            macPart
+            if l.arrangement == .oneColumn { devicePart }
+        })
     }
 
     /// Rows, then Disconnect, in reach either way, as the panel had them: right under the rows while they fit
@@ -503,8 +518,10 @@ struct HostSettingsPanel: View {
             headerRow(words: words)
             // While this window counts or records (#284): Cancel or Stop, pinned under the header in every pose,
             // never a scroll away (set-070-b: the recording branch's top row, in the whole-screen pane's header).
-            recordingTopRow
-                .padding(.horizontal, SettingsPane.Layout.headerInset)
+            if scope == .stream {
+                recordingTopRow
+                    .padding(.horizontal, SettingsPane.Layout.headerInset)
+            }
         }
     }
 
@@ -512,14 +529,14 @@ struct HostSettingsPanel: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 // The page's title: the Mac's name, larger than the panel's headline.
-                Text(client.macName.isEmpty ? "Mac" : client.macName)
+                Text(scope.title(macName: client.macName))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($headerFocused)
-                if let state = client.settings.host {
+                if scope == .stream, let state = client.settings.host {
                     VStack(alignment: .leading, spacing: 1) {
                         // Wraps rather than cutting the bitrate off at larger text sizes; each
                         // value keeps its unit (no-break spaces), and a wrap falls after a "·".
@@ -559,7 +576,7 @@ struct HostSettingsPanel: View {
                 }
                 // A locked Mac's lists have no windows while it shows nothing of itself (its LockPolicy,
                 // docs/locked-mac-plan.md): why, under the readout, its own element for VoiceOver.
-                if let why = client.lockWhy {
+                if scope == .stream, let why = client.lockWhy {
                     // The off-console view's own (docs/off-console-plan.md): the picture is this account's, live.
                     Text(client.lockView ? LockedMac.viewPanelLine : LockedMac.line(mac: client.macName, why: why))
                         .font(.footnote)
@@ -820,8 +837,9 @@ struct HostSettingsPanel: View {
     @ViewBuilder private var devicePart: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Both are this device's own: its gestures, its Pencil (an iPad's) and its keys, then the tour.
-            thisDevice
-            tour
+            if scope == .stream { pictureAndSharing }
+            inputPreferences
+            if scope == .stream { tour }
             appIcon
             thanks
             versionLine
@@ -921,7 +939,7 @@ struct HostSettingsPanel: View {
     /// hides the controls by itself, and whether a shake brings them back. Three groups, a footnote under each, so they
     /// never touch.
     @ViewBuilder private var fullScreenRows: some View {
-        if let fullScreen {
+        if scope == .stream, let fullScreen {
             Rows {
                 Button(action: fullScreen.hide) {
                     HStack(spacing: 10) {
@@ -942,6 +960,8 @@ struct HostSettingsPanel: View {
             }
             .id(Self.fullScreenRowID)
             Footnote(text: fullScreen.coversScreen ? FullScreenPolicy.Copy.footnote : FullScreenPolicy.Copy.notOffered)
+        }
+        if scope == .home || fullScreen != nil {
             // Start in Full Screen (#416): each connection hides the controls once the picture comes. Off by default.
             Rows {
                 Toggle(isOn: $startInFullScreen) {
@@ -974,7 +994,7 @@ struct HostSettingsPanel: View {
 
     /// Where those rows go: after Frame Rate while the Mac's settings show, in This iPad's group while not.
     private var fullScreenPlace: FullScreenPolicy.RowsPlace {
-        FullScreenPolicy.rowsPlace(macSettingsShown: client.settings.host != nil && client.settings.displayed != nil)
+        FullScreenPolicy.rowsPlace(macSettingsShown: scope == .stream && client.settings.host != nil && client.settings.displayed != nil)
     }
 
     /// Most-changed first, so the compact halves' 259 pt shows Quality, Resolution and Frame Rate
@@ -1229,10 +1249,13 @@ struct HostSettingsPanel: View {
     /// 27.3, 2026-12-20: SIGSEGV in the Swift runtime's type decoder under `thisDevice.getter`). The parts alone were not
     /// enough (it then overflowed under `filesRows.getter`): the app's 16 MB stack ended it (docs/BUILD-AND-RUN.md). A
     /// new row goes into the part it belongs to; one more part before any passes ten rows.
-    @ViewBuilder private var thisDevice: some View {
+    @ViewBuilder private var pictureAndSharing: some View {
         thisDevice1
         thisDevice2
         thisDevice3
+    }
+
+    @ViewBuilder private var inputPreferences: some View {
         thisDevice4
         thisDevice5
         thisDevice6
@@ -1248,8 +1271,22 @@ struct HostSettingsPanel: View {
             .padding(.bottom, 6)
             .accessibilityAddTraits(.isHeader)
             .id(Self.gesturesGroupID)
-        // Recording the stream (#284): this device's action, its first rows.
-        recordingRows
+        if scope == .stream {
+            recordingRows
+        } else {
+            Rows {
+                Toggle(isOn: Binding(get: { client.soundMuted }, set: { client.setSoundMuted($0) })) {
+                    Text("Mute Mac Audio").foregroundStyle(Palette.text)
+                }
+                .rowFrame()
+                RowDivider()
+                Toggle(isOn: $recordSound) {
+                    Text(RecordingPolicy.Copy.recordSound).foregroundStyle(Palette.text)
+                }
+                .rowFrame()
+            }
+            Footnote(text: "Mute affects playback on this \(device). Record Sound includes Mac audio in recordings when the Mac sends it.")
+        }
         // Picture in Picture (#291, docs/picture-in-picture-plan.md): where iOS has it. The group's first row:
         // the newest, and the one the issue names. The hub looks again when it changes.
         if PictureInPicture.supported {
@@ -1303,15 +1340,17 @@ struct HostSettingsPanel: View {
     @ViewBuilder private var thisDevice3: some View {
         // Files and photos (docs/files-plan.md §9), before the clipboard as the overview's §2.2 orders This
         // ‹device›: they move into settings-pane's whole-screen pane with the rest of this group.
-        filesRows
-        // The clipboard (docs/clipboard-plan.md): only while the Mac says it shares it.
-        if ClipboardPolicy.hostTakes(client.hostClipboard) {
+        if scope == .stream { filesRows } else { receiveRows }
+        let images = scope.offersPreference(supported: ClipboardPolicy.hostTakesImages(client.hostClipboard))
+        if scope.offersPreference(supported: ClipboardPolicy.hostTakes(client.hostClipboard)) {
             Rows {
                 Toggle(isOn: $clipboardOn) {
                     Text(ClipboardPolicy.Copy.switchTitle).foregroundStyle(Palette.text)
                 }
                 .rowFrame()
-                .onChange(of: clipboardOn) { _, _ in client.clipboardSwitchChanged() }
+                .onChange(of: clipboardOn) { _, _ in
+                    if scope == .stream { client.clipboardSwitchChanged() }
+                }
                 if clipboardOn {
                     RowDivider()
                     // Paste right away (2026-10-29): with it on, a Paste's receipt presses ⌘V on the Mac.
@@ -1321,28 +1360,36 @@ struct HostSettingsPanel: View {
                     .padding(.vertical, 6)          // a long Mac name takes two lines
                     .rowFrame()
                     // Include Images (generation 2): only while the Mac says it takes images.
-                    if ClipboardPolicy.hostTakesImages(client.hostClipboard) {
+                    if images {
                         RowDivider()
                         Toggle(isOn: $clipboardImages) {
                             Text(ClipboardPolicy.Copy.imagesTitle).foregroundStyle(Palette.text)
                         }
                         .rowFrame()
-                        .onChange(of: clipboardImages) { _, _ in client.clipboardImagesSwitchChanged() }
+                        .onChange(of: clipboardImages) { _, _ in
+                            if scope == .stream { client.clipboardImagesSwitchChanged() }
+                        }
                     }
-                    RowDivider()
-                    ClipboardPasteRow(client: client, title: ClipboardPolicy.Copy.rowTitle(mac: mac))
-                        .id(Self.clipboardRowsID)
+                    if scope == .stream {
+                        RowDivider()
+                        ClipboardPasteRow(client: client, title: ClipboardPolicy.Copy.rowTitle(mac: mac))
+                            .id(Self.clipboardRowsID)
+                    }
                 }
             }
             .id(Self.clipboardGroupID)
-            if clipboardOn, let note = client.clipboardNote {
+            if scope == .stream, clipboardOn, let note = client.clipboardNote {
                 Footnote(text: note.text, warning: note.warning, top: 6)
                     .padding(.bottom, -6)
                     .accessibilityHidden(true)      // announced as it came
             }
-            Footnote(text: ClipboardPolicy.Copy.footnote(on: clipboardOn, rightAway: pasteRightAway,
-                                                         images: ClipboardPolicy.hostTakesImages(client.hostClipboard) ? clipboardImages : nil,
-                                                         mac: mac, device: device))
+            if scope == .home, clipboardOn {
+                Footnote(text: "When connected, you can paste what you copy on the Mac here. Tap Paste in the stream to send clipboard contents to the Mac.")
+            } else {
+                Footnote(text: ClipboardPolicy.Copy.footnote(on: clipboardOn, rightAway: pasteRightAway,
+                                                             images: images ? clipboardImages : nil,
+                                                             mac: mac, device: device))
+            }
         }
     }
 
@@ -1419,7 +1466,7 @@ struct HostSettingsPanel: View {
                 Text("Three-Finger Gestures").foregroundStyle(Palette.text)
             }
             .rowFrame()
-            if gesturesOn, macTakesGestures {
+            if gesturesOn, scope.offersAction(supported: macTakesGestures) {
                 ForEach(Self.gestureRows, id: \.gesture) { row in
                     RowDivider()
                     GestureRow(symbol: row.symbol, gesture: row.gesture, action: row.action, does: row.does) {
@@ -1441,16 +1488,16 @@ struct HostSettingsPanel: View {
         Rows {
             AdaptiveRow(title: PinchRouting.title, since: nil) {
                 Picker(PinchRouting.title, selection: Binding(
-                    get: { PinchRouting.shownZoomOnMac(stored: pinchZoomsMac, macTakesPinch: macTakesPinch) },
+                    get: { PinchRouting.shownZoomOnMac(stored: pinchZoomsMac, macTakesPinch: pinchAvailable) },
                     set: { pinchZoomsMac = $0 })) {
                     Text(PinchRouting.zoomPictureTitle).tag(false)
                     Text(PinchRouting.zoomOnMacTitle(mac: mac)).tag(true)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
-                .disabled(!PinchRouting.enabled(macTakesPinch: macTakesPinch))
+                .disabled(!PinchRouting.enabled(macTakesPinch: pinchAvailable))
             }
-            if PinchRouting.rotateRowShown(zoomOnMac: pinchZoomsMac, macTakesPinch: macTakesPinch) {
+            if PinchRouting.rotateRowShown(zoomOnMac: pinchZoomsMac, macTakesPinch: pinchAvailable) {
                 RowDivider()
                 Toggle(isOn: $rotateOnMac) {
                     Text(PinchRouting.rotateTitle(mac: mac)).foregroundStyle(Palette.text)
@@ -1460,8 +1507,8 @@ struct HostSettingsPanel: View {
             }
         }
         .id(Self.pinchRowID)
-        Footnote(text: PinchRouting.footnote(mac: mac, device: device, macTakesPinch: macTakesPinch)
-                 + (PinchRouting.rotateRowShown(zoomOnMac: pinchZoomsMac, macTakesPinch: macTakesPinch) ? " " + PinchRouting.rotateFootnote : ""))
+        Footnote(text: PinchRouting.footnote(mac: mac, device: device, macTakesPinch: pinchAvailable)
+                 + (PinchRouting.rotateRowShown(zoomOnMac: pinchZoomsMac, macTakesPinch: pinchAvailable) ? " " + PinchRouting.rotateFootnote : ""))
         // The Apple Pencil's switches (an iPad's, #175): after the touch rows, before the Keys group, so they read as
         // the picture's touch and not as keys.
         pencil
@@ -1515,8 +1562,8 @@ struct HostSettingsPanel: View {
         }
     }
 
-    /// The Mac's window list said it takes a two-finger pinch and turn (`WindowList.pinch`).
-    private var macTakesPinch: Bool { PinchRouting.macTakes(client.hostPinch) }
+    /// Home edits the stored choice. In a stream the Mac still decides whether it can act on it.
+    private var pinchAvailable: Bool { scope.offersPreference(supported: PinchRouting.macTakes(client.hostPinch)) }
 
     /// The Files rows (docs/files-plan.md §9): Send Files to ‹Mac›… (the system's Files picker) and Send Photos
     /// to ‹Mac›… (its Photos picker), shown while the Mac says `files` (or is older: what to update), enabled only
@@ -1555,10 +1602,12 @@ struct HostSettingsPanel: View {
     /// whole-screen pane (#393) with the rest of This ‹device›.
     @ViewBuilder private var receiveRows: some View {
         let getting = client.filesGetting
-        if getting != .hidden {
+        if scope.offersPreference(supported: getting != .hidden) {
             Rows {
-                filesButton(DeviceFilesCopy.getFiles(mac: mac), systemImage: "arrow.down.doc", enabled: getting == .yes) { client.getFiles() }
-                RowDivider()
+                if scope == .stream {
+                    filesButton(DeviceFilesCopy.getFiles(mac: mac), systemImage: "arrow.down.doc", enabled: getting == .yes) { client.getFiles() }
+                    RowDivider()
+                }
                 Toggle(isOn: $askBeforeReceiving) {
                     Text(DeviceFilesCopy.askBeforeTitle).foregroundStyle(Palette.text)
                 }
@@ -1577,7 +1626,7 @@ struct HostSettingsPanel: View {
                 .padding(.vertical, 6)          // two lines on a small iPhone
                 .rowFrame()
             }
-            if let i = client.fileIn, DeviceFilesCopy.incomingEndShown(i) {
+            if scope == .stream, let i = client.fileIn, DeviceFilesCopy.incomingEndShown(i) {
                 Footnote(text: DeviceFilesCopy.incomingTitle(i, mac: mac, device: device) + (DeviceFilesCopy.incomingDetail(i).map { " · " + $0 } ?? ""),
                          warning: DeviceFilesCopy.incomingWarns(i), top: 6)
                     .padding(.bottom, -6)
@@ -1587,7 +1636,11 @@ struct HostSettingsPanel: View {
                 Footnote(text: DeviceFilesCopy.photosLine(.denied), warning: true, top: 6)
                     .padding(.bottom, -6)
             }
-            Footnote(text: DeviceFilesCopy.receiveFootnote(askBefore: askBeforeReceiving, photos: photosAutoSave, mac: mac, device: device))
+            if scope == .home {
+                Footnote(text: "These choices apply to files a paired Mac sends you. Files you request during a stream are always saved without asking.")
+            } else {
+                Footnote(text: DeviceFilesCopy.receiveFootnote(askBefore: askBeforeReceiving, photos: photosAutoSave, mac: mac, device: device))
+            }
         }
     }
 
@@ -1654,8 +1707,10 @@ struct HostSettingsPanel: View {
                 .rowFrame()
             }
             .id(Self.pencilRowID)
-            Footnote(text: PencilSettings.pressureFootnote(on: pencilOn, hostPencil: client.hostPencil, mac: mac))
-            if PencilSettings(pressure: pencilOn).showsRowsUnder(hostPencil: client.hostPencil) {
+            // Home configures the Pencil for the next compatible Mac.
+            let pencilSupport = scope == .home ? PenInput.generation : client.hostPencil
+            Footnote(text: PencilSettings.pressureFootnote(on: pencilOn, hostPencil: pencilSupport, mac: mac))
+            if PencilSettings(pressure: pencilOn).showsRowsUnder(hostPencil: pencilSupport) {
                 pencilRow(PencilSettings.ignoreFingersTitle, $pencilIgnoresFingers, PencilSettings.ignoreFingersFootnote)
                 pencilRow(PencilSettings.smoothingTitle, $pencilSmooths, PencilSettings.smoothingFootnote)
                 pencilRow(PencilSettings.brushOutlineTitle, $pencilOutline, PencilSettings.brushOutlineFootnote)
@@ -1689,6 +1744,7 @@ struct HostSettingsPanel: View {
     /// Under the switch: where the gestures go and what they do, or why nothing happens.
     private var gesturesFooter: String {
         guard gesturesOn else { return "Three-finger strokes do nothing while this is off." }
+        if scope == .home { return "Use three fingers to open Mission Control, switch spaces or show the desktop on supported Macs." }
         guard macTakesGestures else { return "Update Sill Voice on \(mac) to use these." }
         // VoiceOver keeps three-finger swipes and taps for itself, and no touch of them reaches Sill.
         var text = voiceOver ? "VoiceOver keeps three-finger gestures for itself, so the rows above do them on \(mac) instead."

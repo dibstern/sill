@@ -13,6 +13,7 @@ final class SpacemanUpdater {
 
     private let helper = Bundle.main.url(forResource: "spaceman_update", withExtension: "py", subdirectory: "PersonalUpdate")
     var available: Bool { helper != nil }
+    private(set) var locations: [URL] = []
     private(set) var status = "Check for a tested build and install it with your saved Mac identity."
     private(set) var warning = false
     private(set) var busy = false
@@ -27,6 +28,15 @@ final class SpacemanUpdater {
         return info["CFBundleIdentifier"] as? String == "anomaly.spaceman"
             && info["CFBundleExecutable"] as? String == "spaceman-agent"
             && info["SillVoiceDisplayExclusion"] as? String == "1"
+    }
+
+    // The helper ships with Sill Voice even when the optional tiler is absent.
+    func refreshInstallation() {
+        guard available, !busy else { return }
+        let copies = ["/Applications", NSHomeDirectory() + "/Applications"].map {
+            URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("Spaceman Voice.app", isDirectory: true)
+        }.filter(Self.isVoice)
+        if copies != locations { locations = copies }
     }
 
     private static var running: [NSRunningApplication] {
@@ -52,15 +62,10 @@ final class SpacemanUpdater {
 
     func update(_ model: AppModel) {
         guard let helper, !busy else { return }
+        refreshInstallation()
+        guard locations.count == 1, let target = locations.first else { return }
         guard Self.canUpdate(model) else {
             fail("Unlock your Mac, stop Skydive and finish any other update first.")
-            return
-        }
-        let locations = ["/Applications", NSHomeDirectory() + "/Applications"].map {
-            URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("Spaceman Voice.app", isDirectory: true)
-        }.filter(Self.isVoice)
-        guard locations.count == 1, let target = locations.first else {
-            fail("Keep one signed copy named Spaceman Voice.app in Applications or your home Applications folder.")
             return
         }
         let active = Self.running
@@ -92,6 +97,7 @@ final class SpacemanUpdater {
                 worker = nil
                 busy = false
                 installing = false
+                refreshInstallation()
             }
             var reopen = false
             var final: Event?
@@ -169,21 +175,33 @@ struct SpacemanUpdatesSection: View {
     let model: AppModel
     var body: some View {
         let updater = model.personal.spaceman
+        let oneCopy = updater.locations.count == 1
         Section {
-            HStack {
-                Button("Update Spaceman Voice") { updater.update(model) }
-                    .disabled(updater.busy || model.personal.busy)
-                if updater.busy { ProgressView().controlSize(.small) }
+            if oneCopy {
+                HStack {
+                    Button("Update Spaceman Voice") { updater.update(model) }
+                        .disabled(updater.busy || model.personal.busy)
+                    if updater.busy { ProgressView().controlSize(.small) }
+                }
+            } else if updater.locations.isEmpty {
+                Text("With standard Spaceman, windows keep their tiled size. Pinch to zoom. For automatic resizing with Aa and rotation on Apple silicon, switch to Spaceman Voice and turn on Virtual Display.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Link("Set Up Spaceman Voice", destination: URL(string: "https://github.com/dibstern/sill/blob/skydive-voice/VOICE.md#using-spaceman")!)
+            } else {
+                Warning("Spaceman Voice.app is in both Applications folders. Keep just one copy to enable updates.")
             }
-            Text(updater.status)
-                .font(.callout)
-                .foregroundStyle(updater.warning ? Color.orange : Color.primary)
-                .fixedSize(horizontal: false, vertical: true)
+            if oneCopy || updater.warning {
+                Text(updater.status)
+                    .font(.callout)
+                    .foregroundStyle(updater.warning ? Color.orange : Color.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } header: {
-            Text("Spaceman Voice")
+            Text(updater.locations.isEmpty ? "Spaceman Voice (Optional)" : "Spaceman Voice")
         } footer: {
-            Text("End any active Skydive turn first. A newer build is signed on this Mac. If Spaceman Voice is open, it restarts after installation.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if oneCopy {
+                Footnote("End any active Skydive turn first. A newer build is signed on this Mac. If Spaceman Voice is open, it restarts after installation.")
+            }
         }
     }
 }

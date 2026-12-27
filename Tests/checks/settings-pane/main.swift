@@ -1,3 +1,4 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
 // iOSClient/SettingsPane.swift on its own, with DuoPosture.swift for the fold (docs/settings-pane-plan.md):
 // Settings as a whole-screen pane. Where its two parts go at the real sizes (every phone either way round, the
 // iPads, the iPhone Duo's displays in every pose, right to left too), then a grid of every width from 200 to
@@ -9,7 +10,9 @@
 // one column: Noah, 2026-11-23, a drag anywhere scrolls), the header over the Mac's column; and what each way of
 // closing it brings.
 //   swiftc -O iOSClient/SettingsPane.swift iOSClient/DuoPosture.swift Tests/checks/settings-pane/main.swift -o .build/checks/settings-pane/check
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 typealias Layout = SettingsPane.Layout
@@ -22,9 +25,27 @@ func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CG
 /// A rect of a screen W wide, mirrored: where right to left puts what left to right has at `r`.
 func mirror(_ r: CGRect, _ W: CGFloat) -> CGRect { rect(W - r.maxX, r.minY, r.width, r.height) }
 func same(_ a: CGRect, _ b: CGRect) -> Bool { near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height) }
+// Compare the four edges directly. On Linux CGRect.contains can reject an enclosed
+// rect after the 0.001 pt expansion rounds its union to a different width.
+func encloses(_ outer: CGRect, _ inner: CGRect) -> Bool {
+    inner.minX >= outer.minX - 0.001 && inner.maxX <= outer.maxX + 0.001
+        && inner.minY >= outer.minY - 0.001 && inner.maxY <= outer.maxY + 0.001
+}
 /// Nothing of `a` on `b`: at most an edge shared (a page's scroll view ends where the fold's band begins).
 func clear(_ a: CGRect, of b: CGRect) -> Bool {
     a.maxX <= b.minX + 0.001 || b.maxX <= a.minX + 0.001 || a.maxY <= b.minY + 0.001 || b.maxY <= a.minY + 0.001
+}
+
+// Home can have stale capabilities during a handover, or none on first launch.
+let home = SettingsPane.Scope.home, stream = SettingsPane.Scope.stream
+check("Home never presents a previous host as connected",
+      home.title(macName: "") == "Settings" && home.title(macName: "Office") == "Settings")
+check("Streaming keeps the host heading", stream.title(macName: "Office") == "Office" && stream.title(macName: "") == "Mac")
+for supported in [false, true] {
+    check("Home can configure local preferences, with no live actions (support \(supported))",
+          home.offersPreference(supported: supported) && !home.offersAction(supported: supported))
+    check("Streaming still honours the current host's capabilities (support \(supported))",
+          stream.offersPreference(supported: supported) == supported && stream.offersAction(supported: supported) == supported)
 }
 
 // MARK: - The numbers
@@ -151,7 +172,7 @@ for c in cases {
         check("\(c.name)\(dir): the Mac's part scrolls across \(str(wantMacScroll)), this device's across \(str(wantDeviceScroll)), "
                 + "each column inside its own",
               same(macScroll, wantMacScroll) && same(deviceScroll, wantDeviceScroll)
-                && macScroll.insetBy(dx: -0.001, dy: -0.001).contains(mac) && deviceScroll.insetBy(dx: -0.001, dy: -0.001).contains(device))
+                && encloses(macScroll, mac) && encloses(deviceScroll, device))
         // Laid out on its page, the part of it in the stream screen: the safe area beside it is the scroll view's alone.
         let wantMacPage = rect(max(0, c.macScroll.minX), c.macScroll.minY,
                                min(c.size.width, c.macScroll.maxX) - max(0, c.macScroll.minX), c.macScroll.height)
@@ -325,10 +346,8 @@ for w in stride(from: 200, through: 1400, by: 1) {
                 // holds its column, spans its page and goes on into the safe area beside the screen where the page
                 // meets its edge; laid out on the page, the part of it in the stream screen.
                 let scrollsAt = { at + ", the scroll views \(str(l.macScroll)) and \(str(l.deviceScroll)), the safe area \(lead) and \(trail)" }
-                scrolls.expect(l.macScroll.insetBy(dx: -0.001, dy: -0.001).contains(l.mac)
-                               && l.deviceScroll.insetBy(dx: -0.001, dy: -0.001).contains(l.device)
-                               && l.page(l.macScroll).insetBy(dx: -0.001, dy: -0.001).contains(l.mac)
-                               && l.page(l.deviceScroll).insetBy(dx: -0.001, dy: -0.001).contains(l.device), scrollsAt())
+                scrolls.expect(encloses(l.macScroll, l.mac) && encloses(l.deviceScroll, l.device)
+                               && encloses(l.page(l.macScroll), l.mac) && encloses(l.page(l.deviceScroll), l.device), scrollsAt())
                 switch (l.arrangement, l.band) {
                 case (.oneColumn, _):
                     scrolls.expect(same(l.macScroll, rect(-lead, 0, W + lead + trail, H)) && same(l.deviceScroll, l.macScroll)
@@ -349,7 +368,7 @@ for w in stride(from: 200, through: 1400, by: 1) {
                     scrolls.expect(false, scrollsAt() + ", two columns or pages without a band")
                 }
                 if let band = l.band.map(l.onScreen) {
-                    offFold.expect(!mac.intersects(band) && !device.intersects(band), at)
+                    offFold.expect(mac.intersection(band).isEmpty && device.intersection(band).isEmpty, at)
                     if l.arrangement == .twoColumns {
                         // Each column centred on its page, 16 pt from its edges (or 600 wide at most).
                         let pages = [rect(0, 0, band.minX, H), rect(band.maxX, 0, W - band.maxX, H)]

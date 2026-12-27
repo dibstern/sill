@@ -133,7 +133,7 @@ jobs:
           Tests/checks/version-label/run.sh
           Tests/checks/policy/run.sh
           Tests/checks/protocol/run.sh
-          for check in door-policy duo phone-portrait hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
+          for check in door-policy connection-list settings-pane duo phone-portrait hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
             "Tests/checks/$check/run.sh"
           done
           Tests/checks/update-policy/run.sh
@@ -162,4 +162,4 @@ jobs:
           gh release create "$tag" Sill-Voice-Apple.zip Sill-Voice-Apple.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Sill Voice • personal preview $GITHUB_RUN_NUMBER" \
-            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Brief dropouts automatically rejoin your current voice turn for up to five seconds. Includes a one-click Spaceman Voice updater in the waveform menu. If an older copy reports a different signing team, see [Repair an existing installation](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#repair-an-existing-installation). Spaceman Voice now ships independently. See [setup](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#using-spaceman). Personal preview only. Requires hardware verification. Not a notarized or App Store release."
+            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Use the gear on Connect to a Mac to change device preferences before connecting. Mac Settings now links to setup when the optional Spaceman Voice companion is absent. If an older copy reports a different signing team, see [Repair an existing installation](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#repair-an-existing-installation). Spaceman Voice now ships independently. See [setup](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#using-spaceman). Personal preview only. Requires hardware verification. Not a notarized or App Store release."

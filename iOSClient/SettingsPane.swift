@@ -1,4 +1,8 @@
+// Modified for the independent Sill Voice fork. See NOTICE.
+import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// Settings as a whole-screen pane on every device and in every layout (docs/settings-pane-plan.md; Noah,
 /// 2026-11-18: "Whole screen everywhere: Settings covers the stream completely on every device, with Done to go
@@ -10,6 +14,19 @@ import CoreGraphics
 /// Pure (CoreGraphics, and DuoPosture's FoldInfo), so Tests/checks/settings-pane compiles it with
 /// DuoPosture.swift and checks it at every size, both ways round and around every fold.
 enum SettingsPane {
+    /// The presenting screen owns the scope. A reconnect can change the client's capabilities
+    /// before the connect screen disappears, but it must never turn a preference into a live action.
+    enum Scope {
+        case home, stream
+
+        func title(macName: String) -> String {
+            self == .home ? "Settings" : (macName.isEmpty ? "Mac" : macName)
+        }
+
+        func offersPreference(supported: Bool) -> Bool { self == .home || supported }
+        func offersAction(supported: Bool) -> Bool { self == .stream && supported }
+    }
+
     // MARK: - Where the parts go
 
     /// From the safe area's sides, and a fold's page's edges, to a column.

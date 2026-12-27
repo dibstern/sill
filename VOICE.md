@@ -45,6 +45,12 @@ Use this preview on **both** devices. Sill Voice uses its own Bonjour service, p
 
 For a source build, run `Scripts/make-app.sh --install --open` on your Mac. Select your team for the Sill target in **iOSClient/Sill.xcodeproj** and run it on your iPhone. The app identifiers in this branch belong to the fork. If another team already registered them, select your own globally unique identifiers and update the corresponding release checks before distribution.
 
+## Settings before connecting
+
+On the iPhone or iPad **Connect to a Mac** screen, tap the gear beside the list and tile switch. You can change device preferences even with no Macs listed. The same choices apply when you connect. Scroll to the bottom to check the build and the signing profile’s expiry, when available. Tap **Done** to return to the Mac list.
+
+For streaming quality, **Virtual Display** and other Mac settings, connect first and use the gear in the stream toolbar. A private iPhone update offer also requires a connection to the paired Mac.
+
 ## Renew on your Mac
 
 After a successful USB install, answer **y** to enable automatic renewal. Declining leaves a normal installation. This is a personal testing profile with an expiry date. No phone, account or background task is set up on the GitHub runner. Each Mac login can enroll one phone and one build at a time. The personal updater can carry enrollment to a later build. For a manual replacement, enroll again.
@@ -86,6 +92,8 @@ Tailscale alone does not make your iPhone discoverable by Xcode from another net
 ## Using Spaceman
 
 For automatic window sizing with Spaceman running, enable **Virtual Display** and use the optional [Spaceman Voice build](Packaging/Spaceman/README.md) on Apple silicon. Anomaly’s standard rules match applications and window titles. The optional build also ignores the two Sill Voice displays. It releases a window when Sill Voice stages it, so Aa, rotation and normal stage resizing work while Spaceman continues tiling other windows. When the window comes home, Spaceman can manage it again.
+
+In Sill Voice on the Mac, **Settings → General** links to this guide when it finds no companion in either Applications folder. **Update Spaceman Voice** appears only when Sill Voice finds one copy of the companion. The first installation is separate.
 
 1. If you already installed **Spaceman Voice.app** from Preview 10, skip to step 5. Otherwise download **Spaceman-Voice-Mac.zip** from the newest [Spaceman Voice release](https://github.com/dibstern/sill/releases?q=spaceman-voice). Compare its SHA-256 with GitHub’s release digest, then unzip it.
 2. Open Terminal in the extracted folder and run `bash Sign-Spaceman.command`. This uses the saved Mac certificate from **Sign-Voice.command** and creates a separate app. No compilation or iPhone connection is needed.

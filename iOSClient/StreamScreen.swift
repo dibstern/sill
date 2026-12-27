@@ -97,6 +97,10 @@ enum DuoLayout {
 
     /// Whether a screen of this size draws the phone's arrangement.
     static func drawsPhone(_ size: CGSize) -> Bool { of(size) == .outerPortrait && phoneArrangement }
+
+    static func offersLargerPicture(_ size: CGSize, posture: DuoPosture) -> Bool {
+        phoneArrangement && posture.hinge == .unknown && PhonePortraitLayout.offersLargerPicture(screen: size)
+    }
 }
 
 // MARK: - Screen
@@ -421,8 +425,7 @@ struct StreamScreen: View {
                                                foldable: posture.hinge != .unknown) : nil
             // The Settings panel's switch: on an iPhone without a hinge whose picture Larger Picture
             // makes larger, judged on this screen held upright, whichever way it is held now.
-            let offersLarger = DuoLayout.phoneArrangement && posture.hinge == .unknown
-                && PhonePortraitLayout.offersLargerPicture(screen: geo.size)
+            let offersLarger = DuoLayout.offersLargerPicture(geo.size, posture: posture)
             // Full screen (docs/full-screen-plan.md): while hidden this reader takes the whole screen (the
             // safe area ignored), and the picture goes in the room FullScreenPolicy gives (clear of the
             // sensor housing, down to the bottom edge; above the fold in the Duo's laptop pose).
@@ -2177,7 +2180,7 @@ struct LinkLineView: View {
 /// PortraitStreamScreen's `accessibilityHidden(while:)`: a plain `accessibilityHidden(false)` would show what the
 /// layouts hide themselves). The same views either way, so nothing under the pane is built anew. Before iOS 18
 /// the pane's modal trait alone keeps VoiceOver in it, as it kept it in the panel.
-private struct HiddenUnderSettings: ViewModifier {
+struct HiddenUnderSettings: ViewModifier {
     let hidden: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
