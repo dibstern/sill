@@ -286,6 +286,11 @@ public enum SkydivePacket: Equatable, Sendable {
     case pcm(Data)
     // Repeat mute while the phone mic is closed. Only resume can reopen the same turn.
     case mute, muted, resume
+    // Optional connection continuity, tied to one foreground turn. Tickets
+    // only travel phone → Mac and are never persisted or logged.
+    case resumable, continuity(Data), rejoin(Data), rejoinMuted(Data), endTurn(Data)
+    public static let ticketSize = 16
+    public static let reconnectWindow: TimeInterval = 5
     // Fixed host-only codes. Never send window names, error strings or other local Mac details.
     public enum Issue: UInt8, CaseIterable, Sendable, Error {
         case accessibility = 14, protection = 15, installation = 16, launch = 17, launcher = 18
@@ -305,6 +310,7 @@ public enum SkydivePacket: Equatable, Sendable {
         case probe = 1, ready = 2, disabled = 3, start = 4, listening = 5
         case stop = 6, idle = 7, failed = 8, busy = 9, pcm = 10
         case mute = 11, muted = 12, resume = 13
+        case resumable = 29, continuity = 30, rejoin = 31, rejoinMuted = 32, endTurn = 33
     }
 
     public init?(payload: Data) {
@@ -314,8 +320,14 @@ public enum SkydivePacket: Equatable, Sendable {
             self = .issue(issue)
             return
         }
-        guard let code = Code(rawValue: raw),
-              payload.count == (code == .pcm ? Self.maxPayload : Self.controlSize) else { return nil }
+        guard let code = Code(rawValue: raw) else { return nil }
+        let extra: Int
+        switch code {
+        case .pcm: extra = Self.byteCount
+        case .continuity, .rejoin, .rejoinMuted, .endTurn: extra = Self.ticketSize
+        default: extra = 0
+        }
+        guard payload.count == Self.controlSize + extra else { return nil }
         switch code {
         case .probe: self = .probe
         case .ready: self = .ready
@@ -330,6 +342,11 @@ public enum SkydivePacket: Equatable, Sendable {
         case .mute: self = .mute
         case .muted: self = .muted
         case .resume: self = .resume
+        case .resumable: self = .resumable
+        case .continuity: self = .continuity(Data(payload.dropFirst(Self.controlSize)))
+        case .rejoin: self = .rejoin(Data(payload.dropFirst(Self.controlSize)))
+        case .rejoinMuted: self = .rejoinMuted(Data(payload.dropFirst(Self.controlSize)))
+        case .endTurn: self = .endTurn(Data(payload.dropFirst(Self.controlSize)))
         }
     }
 
@@ -349,13 +366,22 @@ public enum SkydivePacket: Equatable, Sendable {
         case .mute: code = .mute
         case .muted: code = .muted
         case .resume: code = .resume
+        case .resumable: code = .resumable
+        case .continuity: code = .continuity
+        case .rejoin: code = .rejoin
+        case .rejoinMuted: code = .rejoinMuted
+        case .endTurn: code = .endTurn
         case .issue(let reason):
             return StreamMessage(kind: .skydiveVoice, timestamp: 0, isKeyframe: false,
                                  payload: Data(Self.prefix + [reason.rawValue]))
         }
         var data = Data(Self.prefix)
         data.append(code.rawValue)
-        if case .pcm(let samples) = self { data.append(samples) }
+        switch self {
+        case .pcm(let bytes), .continuity(let bytes), .rejoin(let bytes), .rejoinMuted(let bytes), .endTurn(let bytes):
+            data.append(bytes)
+        default: break
+        }
         return StreamMessage(kind: .skydiveVoice, timestamp: 0, isKeyframe: false, payload: data)
     }
 }

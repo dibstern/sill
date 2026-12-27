@@ -14,7 +14,12 @@ struct ContentView: View {
         root.onAppear { statsReporter.attach(to: client) }
             // This window's sound: a scene in the background is not heard, though another keeps the app
             // active (inactive is still on screen: Control Center over it, a headless simulator).
-            .onChange(of: scenePhase, initial: true) { _, phase in client.sound.setSceneForeground(phase != .background) }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                client.sound.setSceneForeground(phase != .background)
+                // This view outlives the stream screen during a reconnect.
+                client.skydiveVoice.sceneChanged(phase)
+            }
+            .onDisappear { client.skydiveVoice.detach() }
     }
 
     @ViewBuilder private var root: some View {
@@ -38,6 +43,7 @@ struct ContentView: View {
                 StreamScreen(client: client)
             } else {
                 ConnectScreen(client: client)
+                    .safeAreaInset(edge: .bottom) { ReconnectingVoiceBar(voice: client.skydiveVoice) }
             }
         }
         .preferredColorScheme(.dark)
@@ -2180,5 +2186,25 @@ private struct ColumnOverFooter: Layout {
         guard subviews.count == 2 else { return nil }
         let proposal = ProposedViewSize(width: width, height: nil)
         return (subviews[0].sizeThatFits(proposal), subviews[1].sizeThatFits(proposal))
+    }
+}
+
+/// Always offer a way to cancel the turn while the stream controls are absent.
+private struct ReconnectingVoiceBar: View {
+    @ObservedObject var voice: SkydiveVoice
+
+    var body: some View {
+        if voice.phase == .reconnecting {
+            HStack {
+                Label("Skydive reconnecting · Mic off", systemImage: "mic.slash.fill")
+                    .font(.subheadline)
+                Spacer()
+                Button("Stop") { voice.stop() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("Stop Skydive")
+            }
+            .padding()
+            .background(.regularMaterial)
+        }
     }
 }

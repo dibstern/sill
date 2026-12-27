@@ -505,9 +505,11 @@ package final class StreamCoordinator {
 
     /// This permission is exclusively a Mac menu choice, outside HostSettingsChange.
     package private(set) var skydive: SkydiveHost?
-    package var canChangeLocalAccess: Bool {
+    package var canUpdateCompanion: Bool {
         skydive != nil && !shuttingDown && lockGate.established && !lockGate.locked
-            && routes.isEmpty && !server.hasSessions
+    }
+    package var canChangeLocalAccess: Bool {
+        canUpdateCompanion && routes.isEmpty && !server.hasSessions
     }
     /// Each admitted connection's route (home and its origin, or the remote door's), from the server.
     private var routes: [ObjectIdentifier: ClientRoute] = [:]
@@ -929,7 +931,7 @@ package final class StreamCoordinator {
                 if self.showVirtualDesktopTo == id { self.showVirtualDesktopTo = nil }
                 // A chosen size: the picture the devices left allow, and a measure of the encoder that waited for none.
                 self.lookAtVirtualDesktopBudget()
-                self.skydive?.leave(id)
+                self.skydive?.leave(id, dropped: departure.byMac != .cutOff && !self.revoked.contains(id))
                 self.routes[id] = nil
                 self.lastPairingWanted[id] = nil
                 self.connections[id] = nil
@@ -1030,6 +1032,12 @@ package final class StreamCoordinator {
                       let key = route.fingerprint else { return false }
                 return remote?.isPaired(key) == true
             }
+            voice.fingerprint = { [weak self] id in
+                guard let self, !self.shuttingDown, !self.revoked.contains(id),
+                      let route = self.routes[id], route.encrypted, route.pairedName != nil else { return nil }
+                return route.fingerprint
+            }
+            voice.paired = { [weak remote] key in remote?.isPaired(key) == true }
             voice.unlocked = { gate.established && !gate.locked }
             voice.send = { [weak self] packet, id in
                 guard let self, let c = self.connections[id] else { return }
@@ -3535,6 +3543,9 @@ package final class StreamCoordinator {
     /// admitted while the Mac was saving the change) is marked as it registers, before any message of it
     /// (RemoteAccess.stillServes, `onClientConnected`).
     private func cutOff(_ matching: (ClientRoute) -> Bool) {
+        // Once a socket has left there is no route to evaluate. Invalidate
+        // any detached ticket on a local access-policy or pairing change.
+        if skydive?.state == .reconnecting { skydive?.stopListening() }
         for (id, route) in routes where matching(route) { markRevoked(id) }
     }
 

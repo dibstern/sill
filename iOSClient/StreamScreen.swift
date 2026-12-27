@@ -624,7 +624,6 @@ struct StreamScreen: View {
             if link != nil { openLinkOverlay() }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            client.skydiveVoice.sceneChanged(phase)
             // A gesture cut short by a scene change never ends: put the transient UI away.
             if phase != .active { scaleOpen = false; windowMenu = nil }
         }
@@ -734,7 +733,9 @@ struct StreamScreen: View {
         // The session is over: a decision still waiting out its beat must not land in the next
         // session's `client.tourSession`.
         .onDisappear {
-            client.skydiveVoice.stop()
+            if client.skydiveVoice.phase != .reconnecting {
+                client.skydiveVoice.stop()
+            }
             tourWait?.cancel()
             tourWait = nil
             // Shake to Undo back for the rest of the app, should this screen go while hidden.

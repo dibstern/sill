@@ -90,7 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// HostShutdown handles them synchronously, with exit code 128 + the signal.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminating { return .terminateNow }
-        if model.personal.installing { return .terminateCancel }
+        if model.personal.installing || model.personal.spaceman.installing { return .terminateCancel }
+        model.personal.spaceman.stop()
         model.personal.stop()
         terminating = true
         // Lock this Mac when the last device leaves: nothing locks it from here on, though an update's install step

@@ -141,7 +141,7 @@ extension StreamClient {
     /// status line says so.
     func forget(_ macID: String) {
         let name = savedMac(macID) != nil ? displayName(macID) : (macs.first { $0.macID == macID }?.name ?? "the Mac")
-        if reconnect?.macID == macID { reconnect = nil }
+        if reconnect?.macID == macID { skydiveVoice.detach(); reconnect = nil }
         savedMacs.removeAll { $0.macID == macID }
         savedSightings.since[macID] = nil
         savedSightings.leftAt[macID] = nil
@@ -356,6 +356,7 @@ extension StreamClient {
     /// Dials a saved Mac at its saved addresses (§7.5). A tap on its Remote row, Connect Remotely
     /// on its network row, the session after a pairing, the automatic reconnect, `-SillDialSaved`.
     func dialSaved(_ macID: String, why: DialReason) {
+        if why != .automatic { skydiveVoice.detach() }
         guard let mac = savedMac(macID), let pin = mac.fingerprintData else { return }
         let name = displayName(macID)
         guard let identity = DeviceIdentity.existing() else {
@@ -786,6 +787,7 @@ extension StreamClient {
             // a goodbye would have brought, rather than "…reconnects when it's back" for ever.
             let savedRow = id.flatMap { savedMac($0) }
             if let end = DiscoveryPolicy.reconnectEnd(decision, saved: savedRow != nil, newKey: savedRow?.newKey == true) {
+                skydiveVoice.detach()
                 reconnect = nil
                 if dialingAutomatically, let c = connection { connection = nil; c.cancel(); tearDown(status: status, restartSearch: false) }
                 cancelRemoteDial()

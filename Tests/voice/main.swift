@@ -1,15 +1,17 @@
 import Foundation
 
 let pcm = Data((0..<960).map { UInt8(truncatingIfNeeded: $0) })
+let ticket = Data(repeating: 42, count: 16)
 let packets: [SkydivePacket] = [.probe, .ready, .disabled, .start, .listening, .stop, .idle, .failed, .busy, .pcm(pcm),
                                 .mute, .muted, .resume] + SkydivePacket.Issue.allCases.map(SkydivePacket.issue)
+    + [.resumable, .continuity(ticket), .rejoin(ticket), .rejoinMuted(ticket), .endTurn(ticket)]
 for (n, packet) in packets.enumerated() {
     let message = packet.message
     let encoded = message.serialized()
     let header = StreamMessage.parseHeader(encoded)!
     precondition(encoded.first == 192 && header.kind == .skydiveVoice && !header.isKeyframe)
     precondition(message.payload.prefix(4) == Data([83, 86, 1, UInt8(n + 1)]))
-    precondition(header.payloadLength == (packet == .pcm(pcm) ? 964 : 4))
+    precondition(header.payloadLength == (packet == .pcm(pcm) ? 964 : n >= 29 ? 20 : 4))
     // Parsing must also handle non-zero-based slices of a read buffer.
     let sliced = encoded.dropFirst(StreamMessage.headerLength)
     precondition(SkydivePacket(payload: sliced) == packet)

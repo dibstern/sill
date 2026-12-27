@@ -4,12 +4,12 @@ import StreamProtocol
 import SwiftUI
 
 /// One scene, one pinned session. All state changes, including permission results and audio failures,
-/// run on main like StreamClient. Voice goes straight to the socket that granted this turn: unlike
-/// pointer events, no audio or microphone commands can be held and replayed across a path handover.
+/// run on main like StreamClient. Voice goes straight to the authenticated socket for this turn.
+/// Only the active turn's one-use rejoin ticket crosses a handover. No audio is replayed.
 final class SkydiveVoice: ObservableObject {
     enum Phase {
         case hidden, disabled, macLocked, recovering, checkMicrophone
-        case ready, requesting, permitted, starting, listening, muting, muted, resuming, stopping
+        case ready, requesting, permitted, starting, listening, muting, muted, resuming, reconnecting, stopping
         var unavailable: Bool {
             switch self {
             case .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: return true
@@ -23,25 +23,112 @@ final class SkydiveVoice: ObservableObject {
     @Published var warning: String?
     var onTurnEnded: (() -> Void)?
     private weak var peer: NWConnection?
+    private weak var interruptedPeer: NWConnection?
     private var scene: ScenePhase = .inactive
     private var turn = UUID()
     private var mic: SkydiveInput?
     private var lastFrame: TimeInterval = 0
     private var lastMutedReply: TimeInterval = 0
+    private var macPin: Data?
+    private var ticket: Data?
+    private var resumable = false
+
+    /// Repeated connection failures share the first deadline. A mute in flight
+    /// counts as muted even if its reply was lost. Unmute must be acknowledged.
+    private struct Handover {
+        let deadline: TimeInterval
+        let muted: Bool
+        var awaitingReply = false
+    }
+    private var handover: Handover?
+    private var interruptions: SkydiveInterruptions?
+    private static let grace = SkydivePacket.reconnectWindow
 
     func attach(_ connection: NWConnection, mac: SavedMac) {
         guard peer !== connection else { return }
-        detach()
         guard let pin = mac.fingerprintData, RemoteTLS.negotiatedALPN(connection) == RemoteTLS.sessionALPN,
-              RemoteTLS.peerFingerprint(connection) == pin else { return }
+              RemoteTLS.peerFingerprint(connection) == pin else { detach(); return }
+        let cancelledOnThisPath = interruptedPeer === connection && phase != .reconnecting
+        if phase != .reconnecting || pin != macPin || peer != nil { detach() }
+        macPin = pin
         peer = connection
+        // Stop may have been tapped while the original socket was waiting.
+        // Do not leave the Mac's old owner alive when that same path returns.
+        if cancelledOnThisPath { send(.stop) }
+        interruptedPeer = nil
         probe()
     }
 
+    /// Only the session's automatic reconnect path calls this. Teardown, switching
+    /// Macs, closing a scene and a deliberate Disconnect always call detach().
+    func transportLost() {
+        if phase == .reconnecting {
+            if let peer { interruptedPeer = peer }
+            peer = nil
+            handover?.awaitingReply = false
+            return
+        }
+        guard resumable, ticket != nil, macPin != nil, scene == .active,
+              phase == .listening || phase == .muted || phase == .muting || phase == .resuming
+        else { detach(); return }
+
+        interruptedPeer = peer
+        peer = nil
+        handover = Handover(deadline: ProcessInfo.processInfo.systemUptime + Self.grace,
+                            muted: phase != .listening)
+        reset(.reconnecting) // close the local microphone and invalidate queued frames first
+        let id = turn
+        interruptions = SkydiveInterruptions { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.turn == id else { return }
+                self.stop()
+            }
+        }
+        expire(.reconnecting, after: Self.grace)
+    }
+
+    /// A new ticket is registered before the first audio can leave this controller.
+    /// Old hosts ignore it and never send the opt-in acknowledgement.
+    private func registerTurn() {
+        let value = withUnsafeBytes(of: UUID().uuid) { Data($0) }
+        ticket = value
+        resumable = false
+        send(.continuity(value))
+    }
+
+    private var canRejoin: Bool {
+        guard let handover else { return false }
+        return phase == .reconnecting && resumable && ticket != nil && scene == .active
+            && peer?.state == .ready && ProcessInfo.processInfo.systemUptime < handover.deadline
+            && AVAudioApplication.shared.recordPermission == .granted
+    }
+
+    private func requestRejoin() {
+        guard let pending = handover, !pending.awaitingReply else { return }
+        guard canRejoin, let ticket else { stop(); return }
+        handover?.awaitingReply = true
+        send(pending.muted ? .rejoinMuted(ticket) : .rejoin(ticket))
+    }
+
+    private func rejoined(muted: Bool) {
+        guard let pending = handover, pending.awaitingReply else { return }
+        guard canRejoin, muted || !pending.muted else { stop(); return }
+        reset(muted ? .muted : .resuming)
+        registerTurn()
+        if muted {
+            lastMutedReply = ProcessInfo.processInfo.systemUptime
+            keepMuted(turn)
+        } else {
+            capture()
+        }
+    }
+
     func detach() {
+        defer { interruptedPeer = nil }
         guard peer != nil || phase != .hidden || warning != nil else { return }
         stop()
         peer = nil
+        macPin = nil
         warning = nil
         reset(.hidden)
     }
@@ -54,8 +141,9 @@ final class SkydiveVoice: ObservableObject {
         let id = turn
         for delay in [0.75, 2.25] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak peer] in
-                guard let self, let peer, self.turn == id, self.phase == .hidden,
-                      self.peer === peer, peer.state == .ready else { return }
+                guard let self, let peer, self.turn == id, self.peer === peer, peer.state == .ready,
+                      self.phase == .hidden || (self.phase == .reconnecting && self.handover?.awaitingReply == false)
+                else { return }
                 self.send(.probe)
             }
         }
@@ -77,16 +165,16 @@ final class SkydiveVoice: ObservableObject {
             // Cut capture and invalidate enqueued samples before any network round trip.
             reset(.muting)
             send(.mute)
-            expire(.muting, after: 2.5)
+            expire(.muting, after: Self.grace)
         case .muted:
             guard scene == .active, peer?.state == .ready,
                   AVAudioApplication.shared.recordPermission == .granted else { stop(); return }
             turn = UUID()
             phase = .resuming
             send(.resume)
-            expire(.resuming, after: 3)
+            expire(.resuming, after: Self.grace)
         case .ready, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: toggle()
-        case .requesting, .permitted, .starting, .resuming: stop()
+        case .requesting, .permitted, .starting, .resuming, .reconnecting: stop()
         case .muting, .stopping: break
         }
     }
@@ -94,9 +182,10 @@ final class SkydiveVoice: ObservableObject {
     private func keepMuted(_ id: UUID) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.turn == id, self.phase == .muted else { return }
-            guard self.scene == .active, self.peer?.state == .ready,
-                  ProcessInfo.processInfo.systemUptime - self.lastMutedReply < 2.7
+            guard self.scene == .active,
+                  ProcessInfo.processInfo.systemUptime - self.lastMutedReply < Self.grace
             else { self.stop(); return }
+            guard self.peer?.state == .ready else { self.transportLost(); return }
             self.send(.mute)
             self.keepMuted(id)
         }
@@ -149,6 +238,21 @@ final class SkydiveVoice: ObservableObject {
 
     func stop() {
         switch phase {
+        case .reconnecting:
+            // If the transfer reached the Mac but its acknowledgement was lost,
+            // the old ticket is spent and Stop must address the new socket too.
+            let pending = handover?.awaitingReply == true
+            let value = ticket
+            guard peer?.state == .ready else {
+                if let peer { interruptedPeer = peer }
+                peer = nil
+                reset(.hidden)
+                return
+            }
+            reset(.stopping)
+            if let value { send(.endTurn(value)) }
+            if pending { send(.stop) }
+            expire(.stopping, after: 5)
         case .starting, .listening, .muting, .muted, .resuming:
             // Invalidate pending samples and shut down local capture before waiting for the Mac.
             reset(.stopping)
@@ -162,7 +266,7 @@ final class SkydiveVoice: ObservableObject {
 
     /// A status can arrive while idle, especially after switching network paths. Show it
     /// on the toolbar without presenting a setup alert on every device. Dismiss any stale
-    /// explanation when the status changes. Only an explicit new tap can open the mic.
+    /// explanation when the status changes. A status alone never opens the mic.
     private func availability(_ next: Phase) {
         guard phase != next else { return }
         // Keep an actionable launch error visible through a quick cleanup.
@@ -174,12 +278,16 @@ final class SkydiveVoice: ObservableObject {
         guard peer === connection else { return }
         switch packet {
         case .ready:
-            if phase.unavailable { availability(.ready) }
+            if phase == .reconnecting { requestRejoin() }
+            else if phase.unavailable { availability(.ready) }
+        case .resumable:
+            if ticket != nil && phase != .reconnecting { resumable = true }
         case .disabled: availability(.disabled)
         case .issue(.macLocked): availability(.macLocked)
         case .issue(.recovering): availability(.recovering)
         case .issue(.checkMicrophone): availability(.checkMicrophone)
         case .muted:
+            if phase == .reconnecting { rejoined(muted: true); return }
             guard phase == .muting || phase == .muted else { return }
             lastMutedReply = ProcessInfo.processInfo.systemUptime
             if phase == .muting {
@@ -187,8 +295,10 @@ final class SkydiveVoice: ObservableObject {
                 keepMuted(turn)
             }
         case .listening:
-            // A host can acknowledge a tap. It can never turn on the microphone on its own.
+            if phase == .reconnecting { rejoined(muted: false); return }
+            // The only other path into capture requires an explicit tap.
             guard phase.canCapture, scene == .active else { return }
+            if phase == .starting { registerTurn() }
             capture()
         case .issue(let reason):
             guard phase.active else { return }
@@ -204,7 +314,7 @@ final class SkydiveVoice: ObservableObject {
             } else if hadTurn && packet == .failed {
                 warning = "The voice connection stopped. Keep both devices connected and try again. Update Sill Voice on both devices for detailed diagnostics."
             }
-        case .probe, .start, .stop, .pcm, .mute, .resume: break
+        case .probe, .start, .stop, .pcm, .mute, .resume, .continuity, .rejoin, .rejoinMuted, .endTurn: break
         }
     }
 
@@ -248,6 +358,14 @@ final class SkydiveVoice: ObservableObject {
         turn = UUID()
         mic?.close()
         mic = nil
+        if next != .reconnecting {
+            interruptions = nil
+            handover = nil
+        }
+        if !next.active || next == .stopping {
+            ticket = nil
+            resumable = false
+        }
         phase = next
         // Give StreamClient a chance to reconsider a deferred network move after this
         // transition (including a possible detach) has completed.
@@ -280,6 +398,7 @@ final class SkydiveVoice: ObservableObject {
 
     private func capture() {
         let id = turn
+        let liveTicket = ticket
         let input = SkydiveInput()
         mic = input
         do {
@@ -295,7 +414,10 @@ final class SkydiveVoice: ObservableObject {
                 }
             }, interrupted: { [weak self] in
                 DispatchQueue.main.async {
-                    guard let self, id == self.turn else { return }
+                    // An interruption already queued when the transport dropped
+                    // must cancel this same turn's rejoin too.
+                    guard let self, id == self.turn || (self.phase == .reconnecting && self.ticket == liveTicket)
+                    else { return }
                     self.stop()
                 }
             })
@@ -311,9 +433,40 @@ final class SkydiveVoice: ObservableObject {
     private func watchInput(_ id: UUID) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.turn == id, self.phase == .listening else { return }
-            if ProcessInfo.processInfo.systemUptime - self.lastFrame > 1.5 { self.stop() }
+            // A congested socket can stall the bounded frame queue too. The
+            // Mac enforces its own deadline. Audio interruptions still stop immediately.
+            let timeout = self.resumable ? Self.grace : 1.5
+            if ProcessInfo.processInfo.systemUptime - self.lastFrame >= timeout { self.stop() }
             else { self.watchInput(id) }
         }
+    }
+}
+
+/// Keep listening for privacy-relevant interruptions even during the short
+/// interval when the input engine itself is closed for a transport handover.
+private final class SkydiveInterruptions {
+    private var observers: [NSObjectProtocol] = []
+
+    init(engine: AVAudioEngine? = nil, interrupted: @escaping () -> Void) {
+        let center = NotificationCenter.default
+        for name in [AVAudioSession.interruptionNotification, AVAudioSession.mediaServicesWereResetNotification,
+                     AVAudioSession.mediaServicesWereLostNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { _ in interrupted() })
+        }
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { note in
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
+            let reason = AVAudioSession.RouteChangeReason(rawValue: raw)
+            if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable { interrupted() }
+        })
+        if let engine {
+            observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
+                interrupted()
+            })
+        }
+    }
+
+    deinit {
+        for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 }
 
@@ -323,7 +476,7 @@ private final class SkydiveInput {
     enum Failure: Error { case unavailable }
     private var engine: AVAudioEngine?
     private var held = false
-    private var observers: [NSObjectProtocol] = []
+    private var interruptions: SkydiveInterruptions?
 
     func open(frame: @escaping (Data, DispatchSemaphore) -> Void, interrupted: @escaping () -> Void) throws {
         guard try SharedSession.takeMicrophone() else { throw Failure.unavailable }
@@ -335,19 +488,7 @@ private final class SkydiveInput {
         guard format.channelCount > 0, format.sampleRate > 0, let converter = VoiceFrames(source: format)
         else { throw Failure.unavailable }
 
-        let center = NotificationCenter.default
-        for name in [AVAudioSession.interruptionNotification, AVAudioSession.mediaServicesWereResetNotification,
-                     AVAudioSession.mediaServicesWereLostNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { _ in interrupted() })
-        }
-        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { note in
-            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
-            let reason = AVAudioSession.RouteChangeReason(rawValue: raw)
-            if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable { interrupted() }
-        })
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
-            interrupted()
-        })
+        interruptions = SkydiveInterruptions(engine: engine, interrupted: interrupted)
         self.engine = engine
         node.installTap(onBus: 0, bufferSize: 960, format: nil) { buffer, _ in
             if !converter.accept(buffer, frame: frame) { interrupted() }
@@ -357,8 +498,7 @@ private final class SkydiveInput {
     }
 
     func close() {
-        for token in observers { NotificationCenter.default.removeObserver(token) }
-        observers.removeAll()
+        interruptions = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
@@ -389,12 +529,14 @@ struct SkydiveButtons: View {
         case .macLocked: return "Locked"
         case .ready: return "Start"
         case .requesting, .permitted, .starting: return "Cancel"
+        case .reconnecting: return "Cancel"
         case .recovering, .stopping: return "Ending"
         default: return "Stop"
         }
     }
     private var startIcon: String {
         switch phase {
+        case .reconnecting: return "arrow.triangle.2.circlepath"
         case .hidden, .recovering: return "hourglass"
         case .disabled, .macLocked: return "lock.fill"
         case .checkMicrophone: return "exclamationmark.triangle.fill"
@@ -406,7 +548,7 @@ struct SkydiveButtons: View {
         switch phase {
         case .listening: return "Mute"
         case .muting: return "Muting"
-        case .stopping, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: return "Mic off"
+        case .reconnecting, .stopping, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: return "Mic off"
         case .requesting, .permitted, .starting, .resuming: return "Cancel"
         case .muted, .ready: return "Unmute"
         }
@@ -419,7 +561,7 @@ struct SkydiveButtons: View {
             : phase == .muted || phase == .muting ? .orange : Palette.barLabel
         HStack(spacing: gap) {
             BarButton(open: phase.active, width: width, height: height, radius: radius,
-                      accessibilityLabel: startTitle + " Skydive", action: {
+                      accessibilityLabel: phase == .reconnecting ? "Cancel Skydive reconnection" : startTitle + " Skydive", action: {
                           noteAction()
                           voice.toggle()
                       }) {
@@ -430,7 +572,7 @@ struct SkydiveButtons: View {
                         Text(startTitle).font(.system(size: 13, weight: .bold))
                     }
                     .frame(height: 21)
-                    Text("Skydive").font(.system(size: 11, weight: .medium))
+                    Text(phase == .reconnecting ? "Reconnecting" : "Skydive").font(.system(size: 11, weight: .medium))
                 }
                 .lineLimit(1).minimumScaleFactor(0.73)
                 .foregroundStyle(startColor)
@@ -455,7 +597,7 @@ struct SkydiveButtons: View {
                 .foregroundStyle(micColor)
                 .padding(.horizontal, 2)
             }
-            .disabled(phase == .stopping || phase == .muting)
+            .disabled(phase == .stopping || phase == .muting || phase == .reconnecting)
             .accessibilityHint(phase.unavailable ? "Check voice status and show details." :
                 phase == .ready ? "Start Skydive using this iPhone microphone." :
                 phase == .listening ? "Pause the microphone and keep Skydive connected." :

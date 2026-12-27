@@ -135,7 +135,7 @@ cp "$icon_out/compiled/Assets.car" "$icon_out/compiled/AppIcon.icns" "$stage/Con
 if [[ "${SILL_VOICE_PREVIEW:-}" =~ ^[1-9][0-9]*$ && "$release" = 0 ]]; then
     tools="$stage/Contents/Resources/PersonalUpdate"
     mkdir -p "$tools"
-    cp Scripts/{voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py,voice_release.py,voice_update.py,Renew-Voice.command} "$tools/"
+    cp Scripts/{voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py,voice_release.py,voice_update.py,spaceman_update.py,Renew-Voice.command} "$tools/"
     printf '%s\n' "$SILL_VOICE_PREVIEW" > "$tools/PREVIEW"
     for size in 57 512; do
         sips -z "$size" "$size" Packaging/AppIcon.icon/Assets/Voice.png --out "$tools/Voice${size}.png"

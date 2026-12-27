@@ -104,6 +104,9 @@ private struct GeneralPane: View {
 
     var body: some View {
         Form {
+            if previewUpdates == nil, model.personal.available, model.personal.spaceman.available, !model.synthetic {
+                SpacemanUpdatesSection(model: model)
+            }
             Section {
                 Toggle("Launch at login", isOn: Binding(get: { model.loginItem.isOn }, set: { model.loginItem.set($0) }))
                     .disabled(!model.loginItem.available)

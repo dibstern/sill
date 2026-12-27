@@ -246,6 +246,7 @@ struct Checks {
         host.check()
         precondition(host.state == .idle)
         paired.insert(first)
+        issue(.probe) // re-pairing requires a fresh negotiation
         begin()
         issue(.mute)
         host.leave(first)
@@ -321,6 +322,16 @@ struct Checks {
         for _ in 0..<6 { precondition(budget.take(pcm, at: 0)); budget.delivered() }
         precondition(!budget.take(pcm, at: 0))
         for i in 1...500 { precondition(budget.take(pcm, at: Double(i) / 50)); budget.delivered() }
+        var transfer = SkydiveBudget()
+        let ticket = Data(repeating: 6, count: SkydivePacket.ticketSize)
+        for control in [SkydivePacket.continuity(ticket), .rejoin(ticket), .rejoinMuted(ticket), .endTurn(ticket)] {
+            precondition(transfer.take(control, at: 0))
+            transfer.delivered()
+        }
+        precondition(!transfer.take(.resumable, at: 0))
+        precondition(!transfer.take(.rejoin(ticket), at: 0))
+        precondition(transfer.take(.stop, at: 0))
+        precondition(transfer.take(.rejoin(ticket), at: 1.3))
         var rapid = SkydiveBudget()
         for _ in 0..<12 { precondition(rapid.take(pcm, at: 0)) }
         for _ in 0..<5 { precondition(rapid.take(.mute, at: 0)) }

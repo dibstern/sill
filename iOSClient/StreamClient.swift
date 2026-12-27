@@ -1136,7 +1136,12 @@ final class StreamClient: ObservableObject {
     var connection: NWConnection? {
         get { link.connection }
         set {
-            if link.connection !== newValue { detachSessionFeatures() }
+            if link.connection !== newValue {
+                // A transport retry owns no socket between attempts. The client
+                // will recheck the saved pin before presenting a live ticket.
+                if skydiveVoice.phase == .reconnecting { clearVoiceUpdate() }
+                else { detachSessionFeatures() }
+            }
             link.connection = newValue
         }
     }
@@ -2013,6 +2018,7 @@ final class StreamClient: ObservableObject {
             return
         }
         #endif
+        skydiveVoice.detach()
         reconnect = nil      // a tap starts afresh
         cancelHomeAsk()      // …and so does an ask still under way
         if mac.route == .remote, let id = mac.macID {
@@ -2956,7 +2962,10 @@ final class StreamClient: ObservableObject {
         // From here `c` is the session's: the old connection's pings and one-second windows stop at
         // their next turn, since each checks that it is still `connection`, and its read loop goes on
         // only until the fence's pong (`deliver`), or stops at once without a fence.
-        detachSessionFeatures()   // Voice belongs only to the authenticated socket that accepted it.
+        // Never carry samples or a permission prompt across sockets. Only
+        // a confirmed live or muted turn can try the short handover.
+        skydiveVoice.transportLost()
+        clearVoiceUpdate()
         let reconnected = sessionDead
         let fenced = kind != .toWifi && !reconnected
         if fenced {
@@ -3345,7 +3354,7 @@ final class StreamClient: ObservableObject {
         DispatchQueue.main.async {
             guard self.connected, self.connection === c, !self.pathSignals.waiting else { return }
             self.clearVoiceUpdate()
-            self.skydiveVoice.stop()
+            self.skydiveVoice.transportLost()
             self.pathSignals.waiting = true
             #if DEBUG
             print("path: the session's connection is waiting again: its path is gone")
@@ -3360,6 +3369,10 @@ final class StreamClient: ObservableObject {
         DispatchQueue.main.async {
             guard self.connected, self.connection === c, self.pathSignals.waiting else { return }
             self.pathSignals.waiting = false
+            if self.sessionListed, !self.sessionDead, !self.macLocked, !self.lockView,
+               self.freshPictureWait == nil, let id = self.session?.macID, let mac = self.savedMac(id) {
+                self.skydiveVoice.attach(c, mac: mac)
+            }
             #if DEBUG
             print("path: the session's connection is ready again: its path is back")
             #endif
@@ -3879,7 +3892,13 @@ final class StreamClient: ObservableObject {
         if let released = link.release(c) { fenceEnded(c, released, why: "the direct connection closed") }
         DispatchQueue.main.async {
             guard self.connection === c else { return }   // stale callback from a connection we already replaced
-            self.detachSessionFeatures()
+            if self.goodbye == nil, end == nil, self.freshPictureWait == nil, !self.macLocked,
+               !self.lockView, !self.appInBackground {
+                self.skydiveVoice.transportLost()
+                self.clearVoiceUpdate()
+            } else {
+                self.detachSessionFeatures()
+            }
             // A Disconnect waiting for its keyframe: the person's leave stands, with no reconnect.
             if self.freshPictureWait != nil { self.finishDisconnect(); return }
             // A move carries the session on (`rescue`), not when this device closed the connection
@@ -3901,6 +3920,7 @@ final class StreamClient: ObservableObject {
         if connected { print("session: over; back to the connect screen") }
         #endif
         sessionEnded(error: error, end: end)
+        if reconnect == nil && !connected { skydiveVoice.detach() }
     }
 
     /// The browse-results handlers reconnect when the Mac's Bonjour record comes back, and the
@@ -4816,8 +4836,12 @@ final class StreamClient: ObservableObject {
                 // A locked Mac's list has no windows: the drawer and the panel say why, the cover over the
                 // stream too (LockedMac).
                 if self.lockWhy != why { self.lockWhy = why }
-                if why == nil, self.connected, !self.sessionDead, self.freshPictureWait == nil,
-                   let from, let id = self.session?.macID, let mac = self.savedMac(id) {
+                if why != nil || view || self.freshPictureWait != nil {
+                    self.detachSessionFeatures()
+                } else if self.sessionDead || self.pathSignals.waiting {
+                    // An in-flight list from a dying path must not reattach it.
+                    self.skydiveVoice.transportLost()
+                } else if self.connected, let from, let id = self.session?.macID, let mac = self.savedMac(id) {
                     self.skydiveVoice.attach(from, mac: mac)
                 } else {
                     self.detachSessionFeatures()

@@ -20,7 +20,7 @@ struct MenuEntry: Equatable {
         case setDirectWireless(Bool)
         case setSendAudio(Bool)
         case setSkydiveVoice(Bool), stopSkydive, setTailscaleOnly(Bool)
-        case checkVoiceUpdates, requestSkydive
+        case checkVoiceUpdates, updateSpaceman, requestSkydive
         case setMaxFPS(Int), setBitrate(Int), setCaptureScale(CGFloat)
         case toggleLaunchAtLogin
         case showLog, showSettings, quit
@@ -202,7 +202,17 @@ enum MenuBuilder {
             let action: MenuEntry.Action = busy || model.personal.macReady ? .showSettingsTab(.general) : .checkVoiceUpdates
             let title = model.personal.macReady ? "Finish Sill Voice Update…" : busy ? "Updating Sill Voice…" : "Check for Updates…"
             let note = model.personal.sharing ? "Tap Update on your iPhone" : "Sign both apps here and share privately via Tailscale"
-            menu.insert(MenuEntry(kind: .item, title: title, subtitle: note, action: action), at: 1)
+            let spaceman = model.personal.spaceman
+            menu.insert(MenuEntry(kind: .item, title: title, subtitle: note, enabled: !spaceman.busy, action: action), at: 1)
+            if spaceman.available {
+                let title = spaceman.busy ? "Updating Spaceman Voice…" : "Update Spaceman Voice"
+                let action: MenuEntry.Action = spaceman.busy ? .showSettingsTab(.general) : .updateSpaceman
+                let note = model.coordinator?.canUpdateCompanion == false ? "Unlock the Mac before updating"
+                    : model.coordinator?.skydive?.state != .idle ? "Stop Skydive before updating"
+                    : (spaceman.busy || spaceman.warning) ? "See General settings for details" : "Checks, signs and restarts the tiler if needed"
+                menu.insert(MenuEntry(kind: .item, title: title, subtitle: note, enabled: !busy,
+                                      attention: spaceman.warning, action: action), at: 2)
+            }
         }
         if let note = StreamCoordinator.spacemanNote, let index = menu.firstIndex(where: { $0.title == "Virtual Display" }) {
             menu[index].subtitle = note
@@ -235,9 +245,10 @@ enum MenuBuilder {
                 menu.insert(MenuEntry(kind: .item, title: "Allow Control of Skydive…", subtitle: pane,
                                       enabled: host.canChangeLocalAccess, attention: true, action: .requestSkydive), at: 1)
             }
-            if voice.state == .starting || voice.state == .listening || voice.state == .muted {
-                let subtitle = voice.state == .muted ? "Phone microphone muted · Skydive still connected"
-                                                     : "Skydive is using a paired microphone"
+            if voice.state == .starting || voice.state == .listening || voice.state == .muted || voice.state == .reconnecting {
+                let subtitle = voice.state == .reconnecting ? "Reconnecting · phone microphone paused"
+                    : voice.state == .muted ? "Phone microphone muted · Skydive still connected"
+                    : "Skydive is using a paired microphone"
                 menu.insert(MenuEntry(kind: .item, title: "Stop Listening", subtitle: subtitle,
                                       action: .stopSkydive), at: 1)
             }
@@ -314,9 +325,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let voice = model.coordinator?.skydive?.state ?? .idle
         if voice != .idle {
             let warning = voice == .checkMicrophone
-            let voiceGlyph: StatusGlyph.State = voice == .muted || voice == .recovering ? .microphoneMuted : .microphone
+            let paused = voice == .muted || voice == .recovering || voice == .reconnecting
+            let voiceGlyph: StatusGlyph.State = paused ? .microphoneMuted : .microphone
             let label = warning ? "Sill Voice, show Skydive and mute it, or quit Skydive"
-                                : voice == .recovering ? "Sill Voice, confirming Skydive has stopped" : voiceGlyph.label
+                : voice == .reconnecting ? "Sill Voice, reconnecting to the phone microphone"
+                : voice == .recovering ? "Sill Voice, confirming Skydive has stopped" : voiceGlyph.label
             if warning {
                 glyph = nil
                 button.image = Self.attentionImage
@@ -404,6 +417,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .checkVoiceUpdates:
             model.showSettings?(.general)
             model.personal.check()
+        case .updateSpaceman:
+            model.showSettings?(.general)
+            model.personal.spaceman.update(model)
         case .requestSkydive:
             if model.coordinator?.canChangeLocalAccess == true { model.permissions.requestSkydive() }
         case .stopSkydive: model.coordinator?.skydive?.stopListening()

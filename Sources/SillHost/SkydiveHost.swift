@@ -6,6 +6,7 @@ import StreamProtocol
 /// audio cannot consume the control allowance needed for Stop.
 struct SkydiveBudget {
     private var audio = 18.0, controls = 6.0
+    private var transfers = 4.0
     private var last: TimeInterval?
     private var pending = 0
 
@@ -14,10 +15,16 @@ struct SkydiveBudget {
         last = time
         audio = min(18, audio + 60 * elapsed)
         controls = min(6, controls + 4 * elapsed)
+        transfers = min(4, transfers + 0.8 * elapsed)
         switch packet {
         case .pcm:
             guard audio >= 1, pending < 12 else { return false }
             audio -= 1
+        case .continuity, .rejoin, .rejoinMuted, .endTurn:
+            // A pause can land in the middle of a mute and leave the same
+            // socket usable again. Reserve a separate, bounded handover burst.
+            guard transfers >= 1, pending < 17 else { return false }
+            transfers -= 1
         case .probe, .start, .mute, .resume:
             // Reserve the final control token and queue slot for Stop even on rapid toggles.
             guard controls >= 2, pending < 17 else { return false }
@@ -45,12 +52,12 @@ protocol SkydiveOutput: AnyObject {
     func recover(onRecovered: @escaping @MainActor () -> Void)
 }
 
-/// One authenticated connection owns the microphone, even if a second connection
-/// has the same pairing key. A connection, an unlock or a probe never opens it.
+/// One authenticated connection at a time owns the microphone. Moving a live
+/// turn also requires its in-memory ticket. Pairing alone never resumes voice.
 @MainActor
 package final class SkydiveHost {
     typealias ID = ObjectIdentifier
-    package enum State: Equatable { case idle, starting, listening, muted, recovering, checkMicrophone }
+    package enum State: Equatable { case idle, starting, listening, muted, reconnecting, recovering, checkMicrophone }
 
     package private(set) var enabled = false
     package private(set) var state = State.idle {
@@ -58,12 +65,21 @@ package final class SkydiveHost {
     }
     package var onChange: (() -> Void)?
     var trusted: (ID) -> Bool = { _ in false }
+    var fingerprint: (ID) -> Data? = { _ in nil }
+    var paired: (Data) -> Bool = { _ in false }
     var unlocked: () -> Bool = { false }
     var send: (SkydivePacket, ID) -> Void = { _, _ in }
 
     private let output: SkydiveOutput
     private var peers = Set<ID>()
     private var owner: ID?
+    private struct Ticket {
+        let value: Data
+        let device: Data
+    }
+    private var ticket: Ticket?
+    private var suspendedMuted = false
+    private var lastSignal: TimeInterval = 0
     private var generation = UUID()
     private var watchdog: Task<Void, Never>?
     private var deadline: TimeInterval = 0
@@ -87,12 +103,44 @@ package final class SkydiveHost {
         finish(.idle)
     }
 
-    func leave(_ id: ID) {
+    func leave(_ id: ID, dropped: Bool = false) {
         peers.remove(id)
-        if owner == id {
-            print("Skydive: owner disconnected, ending the voice turn.")
-            finish(.idle)
-        }
+        guard owner == id else { return }
+        guard dropped, let ticket, available, paired(ticket.device),
+              state == .listening || state == .muted, now() < deadline,
+              output.clearAudio() else { finish(.idle); return }
+        // No samples can pass in this state. Keep BlackHole selected and the
+        // previous turn alive only until its existing, non-renewable deadline.
+        suspendedMuted = state == .muted
+        owner = nil
+        state = .reconnecting
+        print("Skydive: audio paused while reconnecting.")
+    }
+
+    private func matches(_ value: Data, from id: ID) -> Bool {
+        guard let ticket, ticket.value == value, fingerprint(id) == ticket.device,
+              paired(ticket.device) else { return false }
+        return true
+    }
+
+    private func transfer(_ value: Data, muted: Bool, from id: ID, arrival: TimeInterval) {
+        let time = now()
+        guard matches(value, from: id), time < deadline,
+              time - arrival < 1, state == .reconnecting || state == .muted || state == .listening,
+              muted || !(state == .muted || (state == .reconnecting && suspendedMuted))
+        else { send(.idle, id); return }
+        guard output.clearAudio() else { finish(.failed); send(.idle, id); return }
+        // The replacement socket can arrive before the old one's close. Invalidate
+        // the old owner and consume the ticket before acknowledging either socket.
+        let old = owner
+        owner = id
+        ticket = nil
+        state = muted ? .muted : .listening
+        lastSignal = arrival
+        deadline = arrival + (muted ? 3 : 2.5)
+        if let old, old != id, peers.contains(old), trusted(old) { send(.idle, old) }
+        send(muted ? .muted : .listening, id)
+        print("Skydive: paired phone rejoined its existing turn.")
     }
 
     func refresh(interrupted: Bool = false) {
@@ -114,24 +162,41 @@ package final class SkydiveHost {
     private var available: Bool { availability == .ready }
 
     func receive(_ packet: SkydivePacket, from id: ID, arrivedUnlocked: Bool, at arrival: TimeInterval) {
-        guard trusted(id) else { leave(id); return }
+        guard trusted(id) else {
+            // A socket can have reached .cancelled after a final read. Do
+            // not let buffered samples from it clear a valid handover.
+            leave(id, dropped: packet != .stop && fingerprint(id) != nil)
+            return
+        }
         if packet == .probe { peers.insert(id) }
         guard peers.contains(id) else { return }
         guard available, arrivedUnlocked else {
             // A queued command may predate an unlock. Reject it without latching a stale lock.
             if owner == id { finish(.idle) }
             else if available && packet == .start { send(.failed, id); return }
-            if packet == .probe || packet == .start || packet == .stop || packet == .mute || packet == .resume {
-                send(availability, id)
-            }
+            if case .pcm = packet { return }
+            send(available && packet != .probe ? .idle : availability, id)
             return
         }
         let time = now()
         switch packet {
         case .probe:
-            if owner != id { send(.ready, id) }
+            if owner != id || ticket != nil { send(.ready, id) }
+        case .continuity(let value):
+            guard id == owner, ticket == nil, value.count == SkydivePacket.ticketSize,
+                  let key = fingerprint(id), paired(key), time < deadline,
+                  state == .listening || state == .muted else { return }
+            ticket = Ticket(value: value, device: key)
+            deadline = lastSignal + SkydivePacket.reconnectWindow
+            send(.resumable, id)
+        case .rejoin(let value), .rejoinMuted(let value):
+            transfer(value, muted: packet == .rejoinMuted(value), from: id, arrival: arrival)
+        case .endTurn(let value):
+            if matches(value, from: id) { finish(.idle) }
+            send(.idle, id)
         case .start:
-            guard owner == nil else {
+            if state == .reconnecting, time >= deadline { finish(.idle) }
+            guard owner == nil && state == .idle else {
                 if owner != id { send(.busy, id) }
                 return
             }
@@ -156,7 +221,8 @@ package final class SkydiveHost {
                 guard let self, self.generation == attempt, self.state == .starting else { return }
                 guard self.available, self.trusted(id), self.now() < self.deadline else { self.finish(.failed); return }
                 self.state = .listening
-                self.deadline = self.now() + 2.5
+                self.lastSignal = self.now()
+                self.deadline = self.lastSignal + 2.5
                 self.send(.listening, id)
             }, onStopped: { [weak self] issue, clean in
                 guard let self, self.generation == attempt else { return }
@@ -169,13 +235,14 @@ package final class SkydiveHost {
             // (once a second) or resume. PCM never extends a muted turn's deadline.
             guard owner == id, state == .muted || (state == .listening && packet == .mute) else { return }
             guard time < deadline, time - arrival < 1, output.clearAudio() else { finish(.failed); return }
+            lastSignal = arrival
             if packet == .mute {
                 state = .muted
-                deadline = arrival + 3
+                deadline = arrival + (ticket == nil ? 3 : SkydivePacket.reconnectWindow)
                 send(.muted, id)
             } else {
                 state = .listening
-                deadline = time + 2.5
+                deadline = time + (ticket == nil ? 2.5 : SkydivePacket.reconnectWindow)
                 send(.listening, id)
             }
         case .pcm(let bytes):
@@ -185,7 +252,8 @@ package final class SkydiveHost {
             // scheduler hitch should not disconnect a stream with fresh audio behind it.
             guard time - arrival < 0.3 else { return }
             guard bytes.count == SkydivePacket.byteCount, output.write(bytes) else { finish(.failed); return }
-            deadline = arrival + 1.5
+            lastSignal = arrival
+            deadline = arrival + (ticket == nil ? 1.5 : SkydivePacket.reconnectWindow)
         default: break
         }
     }
@@ -197,13 +265,24 @@ package final class SkydiveHost {
             refresh()
             return
         }
+        if state == .reconnecting {
+            guard let ticket, available, paired(ticket.device), now() < deadline else {
+                finish(.idle)
+                return
+            }
+            return
+        }
         guard let id = owner else { return }
-        guard trusted(id), available else { finish(availability); return }
+        guard available else { finish(availability); return }
+        guard trusted(id) else { leave(id, dropped: fingerprint(id) != nil); return }
         if now() >= deadline { finish(state == .starting ? .issue(.timedOut) : .failed) }
     }
 
     private func finish(_ response: SkydivePacket, alreadyStopped: Bool? = nil) {
-        guard let id = owner else { return }
+        guard owner != nil || state == .reconnecting else { return }
+        let id = owner
+        ticket = nil
+        suspendedMuted = false
         // Invalidate callbacks before touching AX or Core Audio. A delayed callback
         // from this turn must never acknowledge or end its successor.
         owner = nil
@@ -212,7 +291,7 @@ package final class SkydiveHost {
         watchdog = nil
         let clean = alreadyStopped ?? output.stop()
         // End capture even on an older client that cannot decode a recovery status.
-        if peers.contains(id), trusted(id) { send(response, id) }
+        if let id, peers.contains(id), trusted(id) { send(response, id) }
         if clean { state = .idle; return }
 
         let attempt = generation

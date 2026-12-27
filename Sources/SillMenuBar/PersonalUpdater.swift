@@ -14,6 +14,7 @@ final class PersonalUpdater {
     }
 
     private let helper = Bundle.main.url(forResource: "voice_update", withExtension: "py", subdirectory: "PersonalUpdate")
+    let spaceman = SpacemanUpdater()
     var available: Bool { helper != nil }
     private(set) var status = "Check GitHub for a newer preview."
     private(set) var warning: String?
@@ -32,7 +33,7 @@ final class PersonalUpdater {
     }
 
     func check() {
-        guard !busy else { return }
+        guard !busy, !spaceman.busy else { return }
         warning = nil
         run("prepare")
     }
@@ -43,7 +44,7 @@ final class PersonalUpdater {
     }
 
     func restart() {
-        guard macReady, !busy, let model else { return }
+        guard macReady, !busy, !spaceman.busy, let model else { return }
         if let state = model.coordinator?.skydive?.state, state != .idle {
             status = "Stop Skydive and check the Mac microphone before restarting."
             return
@@ -62,7 +63,7 @@ final class PersonalUpdater {
     }
 
     private func run(_ command: String) {
-        guard let helper, !busy, let model, !model.synthetic else { return }
+        guard let helper, !busy, !spaceman.busy, let model, !model.synthetic else { return }
         let task = Process()
         let pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -146,6 +147,7 @@ struct PersonalUpdatesSection: View {
                     Button("Update Mac…") { updater.restart() }.disabled(updater.busy)
                 }
             }
+            .disabled(updater.spaceman.busy)
         } header: {
             Text("Sill Voice previews")
         } footer: {
