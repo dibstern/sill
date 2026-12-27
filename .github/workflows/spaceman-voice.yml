@@ -1,0 +1,158 @@
+name: Spaceman Voice updates
+on:
+  schedule:
+    - cron: '17 18 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/spaceman-voice.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spaceman-voice-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      upstream: ${{ steps.pin.outputs.upstream }}
+      fork: ${{ steps.pin.outputs.fork }}
+      inputs: ${{ steps.pin.outputs.inputs }}
+      changed: ${{ steps.pin.outputs.changed }}
+    steps:
+      - name: Pin upstream and patch, skip previously published inputs
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream=$(gh api repos/anomalyco/spaceman/git/ref/heads/dev --jq '.object.sha')
+          fork=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/skydive-voice" --jq '.object.sha')
+          [[ "$upstream" =~ ^[0-9a-f]{40}$ && "$fork" =~ ^[0-9a-f]{40}$ ]]
+          patch=$(gh api "repos/$GITHUB_REPOSITORY/contents/Packaging/Spaceman?ref=$fork" --jq 'sort_by(.name) | map(.sha) | join("-")')
+          [[ "$patch" =~ ^[0-9a-f]{40}(-[0-9a-f]{40})+$ ]]
+          inputs=$(printf '%s %s %s' "$upstream" "$patch" "$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/spaceman-voice.yml?ref=$GITHUB_SHA" --jq .sha)" | sha256sum | cut -d' ' -f1)
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.prerelease and (.draft|not) and (.tag_name|test("^spaceman-voice-[0-9]+$")))][0].body // ""')
+          changed=true
+          if grep -Fxq "Build inputs: $inputs" <<<"$published"; then changed=false; fi
+          printf 'upstream=%s\nfork=%s\ninputs=%s\nchanged=%s\n' "$upstream" "$fork" "$inputs" "$changed" >> "$GITHUB_OUTPUT"
+          echo "Upstream $upstream, patch from $fork, build needed $changed"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.changed == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.fork }}
+          persist-credentials: false
+          sparse-checkout: Packaging/Spaceman
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anomalyco/spaceman
+          ref: ${{ needs.resolve.outputs.upstream }}
+          path: upstream
+          persist-credentials: false
+      - name: Apply the exact display exclusions and require regression coverage
+        working-directory: upstream
+        env:
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$UPSTREAM"
+          cmp LICENSE ../Packaging/Spaceman/LICENSE
+          git apply --check ../Packaging/Spaceman/sill-voice.patch
+          git apply ../Packaging/Spaceman/sill-voice.patch
+          rustup show active-toolchain
+          cargo test --locked -p spaceman --lib > "$RUNNER_TEMP/results" 2>&1 || { tail -150 "$RUNNER_TEMP/results"; exit 1; }
+          grep 'sill_voice_.* \.\.\. ok$' "$RUNNER_TEMP/results"
+          test "$(grep -c 'sill_voice_.* \.\.\. ok$' "$RUNNER_TEMP/results")" -ge 5
+          grep 'test result: ok' "$RUNNER_TEMP/results"
+      - name: Build from locked dependencies and stamp the independent update channel
+        working-directory: upstream
+        env:
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
+        run: |
+          SPACEMAN_RELEASE_UNSIGNED=1 scripts/build-app.sh
+          app=target/Spaceman.app
+          info="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SillVoiceDisplayExclusion' "$info")" = 1
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = anomaly.spaceman
+          /usr/libexec/PlistBuddy -c "Add :SillVoiceBuild string $GITHUB_RUN_NUMBER" "$info"
+          /usr/libexec/PlistBuddy -c "Add :SillVoiceUpstream string $UPSTREAM" "$info"
+          codesign --force --sign - "$app/Contents/MacOS/spaceman"
+          codesign --force --sign - "$app/Contents/MacOS/spaceman-agent"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Package and test local signing
+        env:
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
+          FORK: ${{ needs.resolve.outputs.fork }}
+        run: |
+          out="$RUNNER_TEMP/Spaceman-Voice"
+          mkdir -p "$out"
+          ditto upstream/target/Spaceman.app "$out/Spaceman.app"
+          cp Packaging/Spaceman/{Sign-Spaceman.command,LICENSE,README.md,sill-voice.patch} "$out/"
+          echo "$UPSTREAM" > "$out/UPSTREAM"
+          echo "$FORK" > "$out/COMMIT"
+          cd "$RUNNER_TEMP"
+          ditto -c -k --keepParent --sequesterRsrc Spaceman-Voice Spaceman-Voice-Mac.zip
+          bash "$out/Sign-Spaceman.command" --test-adhoc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Spaceman-Voice-Mac
+          path: ${{ runner.temp }}/Spaceman-Voice-Mac.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  digest:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.digest.outputs.sha }}
+    steps:
+      - id: digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Spaceman-Voice-Mac
+          test -f Spaceman-Voice-Mac.zip && test ! -L Spaceman-Voice-Mac.zip
+          echo "sha=$(sha256sum Spaceman-Voice-Mac.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish Spaceman Voice ${{ needs.digest.outputs.sha }}
+    needs: [resolve, digest]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish only the tested archive, without executing any upstream code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.digest.outputs.sha }}
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
+          FORK: ${{ needs.resolve.outputs.fork }}
+          INPUTS: ${{ needs.resolve.outputs.inputs }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Spaceman-Voice-Mac
+          test -f Spaceman-Voice-Mac.zip && test ! -L Spaceman-Voice-Mac.zip
+          test "$(sha256sum Spaceman-Voice-Mac.zip | cut -d' ' -f1)" = "$DIGEST"
+          sha256sum Spaceman-Voice-Mac.zip > Spaceman-Voice-Mac.zip.sha256
+          notes=$(printf 'Independent Apple silicon build with Sill Voice display exclusions. Update from the Sill Voice waveform menu.\n\n[Spaceman source](https://github.com/anomalyco/spaceman/commit/%s) · [Patch and setup](https://github.com/dibstern/sill/tree/%s/Packaging/Spaceman)\n\nBuild run: %s\nBuild inputs: %s\n' "$UPSTREAM" "$FORK" "$GITHUB_RUN_ID" "$INPUTS")
+          gh release create "spaceman-voice-$GITHUB_RUN_NUMBER" Spaceman-Voice-Mac.zip Spaceman-Voice-Mac.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Spaceman Voice • build $GITHUB_RUN_NUMBER" --notes "$notes"
