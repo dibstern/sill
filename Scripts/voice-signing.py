@@ -119,17 +119,46 @@ def check_inputs():
     print(f"Sill Voice build {commit}\nPrivate keys stay on this Mac. Use your paid team from Xcode.")
 
 
-def verify(app, team, expected, scratch):
-    run("codesign", "--verify", "--strict", app)
-    details = subprocess.check_output(["codesign", "-dv", "--verbose=4", app],
-                                      stderr=subprocess.STDOUT, text=True)
-    require("TeamIdentifier=" + team in details.splitlines(), "Different team on the signed app.")
+def verify(app, team, expected, scratch, *, stage=None):
+    stage = stage or {"Sill.app": "iPhone export", "Spaceman Voice.app": "Spaceman Voice"}.get(app.name, "Mac app")
+    if stage == "Running Mac app":
+        remedy = "Run Repair-Voice.command from the latest verified Sill Voice preview."
+    elif stage == "iPhone export":
+        remedy = "Check your team and profiles in Xcode or choose Automatic with Xcode."
+    elif stage == "Spaceman Voice":
+        remedy = "Use Sign-Spaceman.command with your saved Mac identity."
+    else:
+        remedy = "Check your Mac signing identity in Xcode and Keychain."
+
+    try:
+        run("codesign", "--verify", "--strict", app)
+        details = subprocess.check_output(["codesign", "-dv", "--verbose=4", app],
+                                          stderr=subprocess.STDOUT, text=True)
+    except subprocess.CalledProcessError:
+        raise SystemExit(f"{stage} is unsigned or its signature could not be verified. {remedy}")
+
+    # A CI copy passes strict verification with an ad hoc signature. A missing
+    # team, a different team, and a different certificate need separate diagnoses.
+    fields = [line.partition("=") for line in details.splitlines()]
+    teams = [value.strip() for key, sep, value in fields if sep and key.strip() == "TeamIdentifier"]
+    adhoc = any(key.strip() == "Signature" and value.strip() == "adhoc" for key, _, value in fields)
+    require(not adhoc, f"{stage} has an ad hoc signature with no Apple signing identity. {remedy}")
+    require(len(teams) <= 1, f"{stage} reported multiple Apple Team IDs. {remedy}")
+    require(teams and re.fullmatch("[A-Z0-9]{10}", teams[0]),
+            f"{stage} has a missing or invalid Apple Team ID. {remedy}")
+    require(teams[0] == team and (expected is None or expected.team == team),
+            f"{stage} was signed by a different Apple team. {remedy}")
     if expected:
-        prefix = scratch / ("leaf-" + expected.fingerprint + "-")
-        run("codesign", "-d", "--extract-certificates=" + str(prefix), app)
-        actual = hashlib.sha1(Path(str(prefix) + "0").read_bytes()).hexdigest().upper()
-        require(expected.fingerprint == actual, "The signing certificate differs from your selection. "
-                "No installation. Check your profiles in Xcode or choose Automatic with Xcode.")
+        # Never let an earlier verification's certificate stand in for this app's.
+        with tempfile.TemporaryDirectory(dir=scratch) as folder:
+            prefix = Path(folder) / "leaf-"
+            try:
+                run("codesign", "-d", "--extract-certificates=" + str(prefix), app)
+                actual = hashlib.sha1((prefix.parent / "leaf-0").read_bytes()).hexdigest().upper()
+            except (OSError, subprocess.CalledProcessError):
+                raise SystemExit(f"{stage} has no readable signing certificate. {remedy}")
+            require(expected.fingerprint == actual,
+                    f"{stage} uses a different certificate on the same Apple team. {remedy}")
 
 
 def valid_profile(profile, team, udid, identity):

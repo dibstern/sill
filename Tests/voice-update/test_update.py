@@ -17,6 +17,8 @@ spec = importlib.util.spec_from_file_location("update", Path(__file__).resolve()
 update = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(update)
 sign = update.sign
+repair = update.module("voice_repair")
+repair.update, repair.sign = update, sign
 TEAM = "A123456789"
 PHONE = "00000000-1000000000000000"
 OTHER = "00000000-2000000000000000"
@@ -182,6 +184,70 @@ class PersonalUpdate(unittest.TestCase):
             with self.subTest(devices=devices), self.assertRaises(SystemExit):
                 update.main("prepare")
             self.assertFalse(update.PENDING.exists())
+        self.queue.assert_not_called()
+
+    def test_untrusted_running_copy_blocks_normal_update_and_does_not_sign(self):
+        self.verify.side_effect = SystemExit("Running Mac app has an ad hoc signature.")
+        with self.assertRaisesRegex(SystemExit, "ad hoc"):
+            update.main("prepare")
+        self.assertEqual(self.verify.call_args.kwargs["stage"], "Running Mac app")
+        self.fetch.assert_not_called()
+        self.apple.assert_not_called()
+
+    def test_repair_stages_both_without_touching_installed_or_raw_app(self):
+        directory = update.BASE.parent / "extracted"
+        raw = directory / sign.APP
+        make_app(raw, NEXT)
+        def verify(path, team, identity, scratch, **kwargs):
+            if path == update.HOST:
+                raise SystemExit("Installed Mac app has an ad hoc signature.")
+        self.verify.side_effect = verify
+        target = repair.restore(directory)
+        self.assertTrue(target.parent.name.startswith("Personal-Repair-"))
+        self.assertEqual(update.mac_info(target), NEXT)
+        self.assertEqual(update.mac_info(raw), NEXT)
+        self.assertEqual(update.mac_info(update.HOST), RUNNING)
+        self.fetch.assert_called_once()
+        signed = [c.args[-1] for c in self.apple.call_args_list if "--sign" in c.args]
+        self.assertEqual(len(signed), 1)
+        self.assertTrue(signed[0].is_relative_to(update.BASE))
+        self.assertNotIn(signed[0], (raw, target, update.HOST))
+        self.assertTrue(self.ipa.is_file())
+        self.assertEqual(update.prepared(update.receipt(), NEXT)["number"], NEXT[0])
+        with patch.object(update, "HOST", target):
+            update.main("status")
+            self.assertEqual(self.events()[-1]["event"], "available")
+        self.swap.assert_not_called()
+        self.sharing.assert_not_called()
+
+    def test_repair_rejects_stale_preview_or_inconsistent_archive(self):
+        directory = update.BASE.parent / "extracted"
+        make_app(directory / sign.APP, RUNNING)
+        with self.assertRaisesRegex(SystemExit, "latest published"):
+            repair.restore(directory)
+        self.fetch.assert_not_called()
+        make_app(directory / sign.APP, (NEXT[0], NEXT[1] + 1, NEXT[2]))
+        with self.assertRaisesRegex(SystemExit, "differs"):
+            repair.restore(directory)
+        self.apple.assert_not_called()
+        self.assertFalse(update.PENDING.exists())
+
+    def test_repair_rejects_changed_phone_and_fresh_signature_mismatch(self):
+        directory = update.BASE.parent / "extracted"
+        make_app(directory / sign.APP, NEXT)
+        self.profile["ProvisionedDevices"] = [OTHER]
+        with self.assertRaises(SystemExit):
+            repair.restore(directory)
+        self.assertFalse(update.PENDING.exists())
+        make_app(self.download / sign.APP, NEXT)
+        def wrong_signer(path, *args, **kwargs):
+            if kwargs.get("stage") == "New Mac app":
+                raise SystemExit("New Mac app has a different certificate.")
+        self.verify.side_effect = wrong_signer
+        with self.assertRaisesRegex(SystemExit, "different certificate"):
+            repair.restore(directory)
+        self.assertFalse(update.PENDING.exists())
+        self.assertFalse(list(directory.glob("Personal-Repair-*")))
         self.queue.assert_not_called()
 
     def test_preparation_signed_outputs_and_interactive_offer(self):

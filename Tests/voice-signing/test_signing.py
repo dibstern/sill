@@ -76,18 +76,65 @@ class Signing(unittest.TestCase):
                            ("Entitlements", dict(profile()["Entitlements"], **{"get-task-allow": True}))]:
             self.assertFalse(sign.valid_profile(dict(profile(), **{key: value}), TEAM, UDID, DIST), key)
 
-    def test_verify_fails_closed_for_wrong_signature(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(sign, "run"), \
-                patch.object(subprocess, "check_output", return_value="TeamIdentifier=" + TEAM + "\n"):
-            path = Path(folder)
-            leaf = path / ("leaf-" + DIST.fingerprint + "-0")
-            leaf.write_bytes(b"another")
-            with self.assertRaises(SystemExit):
-                sign.verify(path, TEAM, DIST, path)
-            leaf.write_bytes(b"demo")
-            sign.verify(path, TEAM, DIST, path)
-            with self.assertRaises(SystemExit):
-                sign.verify(path, "B123456789", None, path)
+    def test_running_host_signature_failure_identifies_repair(self):
+        with patch.object(sign, "run", side_effect=subprocess.CalledProcessError(1, "codesign")), \
+                patch.object(subprocess, "check_output") as inspect:
+            with self.assertRaisesRegex(SystemExit, r"Running Mac app is unsigned.*Repair-Voice\.command"):
+                sign.verify(Path(sign.APP), TEAM, MAC, None, stage="Running Mac app")
+            inspect.assert_not_called()
+
+    def test_running_host_rejects_ad_hoc_missing_duplicate_and_wrong_team(self):
+        for details, error in [
+            ("Signature=adhoc\nTeamIdentifier=not set", "ad hoc"),
+            ("Signature=adhoc\nTeamIdentifier=" + TEAM, "ad hoc"),
+            ("Authority=Apple Development", "missing or invalid"),
+            ("TeamIdentifier=not set", "missing or invalid"),
+            ("TeamIdentifier=" + TEAM + "extra", "missing or invalid"),
+            ("TeamIdentifier=" + TEAM + "\nTeamIdentifier=B123456789", "multiple"),
+            ("TeamIdentifier=" + TEAM + "\nTeamIdentifier=" + TEAM, "multiple"),
+            ("TeamIdentifier=B123456789", "different Apple team"),
+        ]:
+            with self.subTest(details=details), patch.object(sign, "run") as run, \
+                    patch.object(subprocess, "check_output", return_value=details):
+                with self.assertRaisesRegex(SystemExit, rf"Running Mac app .*{error}.*Repair-Voice\.command"):
+                    sign.verify(Path(sign.APP), TEAM, MAC, None, stage="Running Mac app")
+                run.assert_called_once_with("codesign", "--verify", "--strict", Path(sign.APP))
+
+    def test_verify_exact_leaf_for_each_call_even_with_reused_scratch(self):
+        def codesign(*args):
+            if args[1] == "-d":
+                prefix = args[2].split("=", 1)[1]
+                if leaf:
+                    Path(prefix + "0").write_bytes(leaf)
+                Path(prefix + "1").write_bytes(b"demo")  # A matching issuer never counts.
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(sign, "run", side_effect=codesign), \
+                patch.object(subprocess, "check_output", return_value="Authority=Example\n TeamIdentifier = " + TEAM + "  \r\n"):
+            scratch = Path(folder)
+            app = scratch / "Sill.app"
+            leaf = b"demo"
+            sign.verify(app, TEAM, DIST, scratch)
+            sign.verify(app, TEAM, None, scratch)  # Automatic still requires a signed app on the selected team.
+            leaf = b"another"
+            with self.assertRaisesRegex(SystemExit, "iPhone export uses a different certificate on the same Apple team"):
+                sign.verify(app, TEAM, DIST, scratch)
+            with self.assertRaisesRegex(SystemExit, r"Running Mac app uses a different certificate.*Repair-Voice\.command"):
+                sign.verify(scratch / sign.APP, TEAM, MAC, scratch, stage="Running Mac app")
+            leaf = None
+            with self.assertRaisesRegex(SystemExit, "iPhone export has no readable signing certificate"):
+                sign.verify(app, TEAM, DIST, scratch)
+
+    def test_wrong_team_has_stage_specific_guidance_even_with_automatic_signing(self):
+        with patch.object(sign, "run"), patch.object(subprocess, "check_output", return_value="TeamIdentifier=B123456789"):
+            for app, stage, label, remedy in [
+                (sign.APP, None, "Mac app", "Keychain"),
+                (sign.APP, "New Mac app", "New Mac app", "Keychain"),
+                ("Sill.app", None, "iPhone export", "profiles"),
+                ("Spaceman Voice.app", None, "Spaceman Voice", "Sign-Spaceman.command"),
+            ]:
+                with self.subTest(app=app, stage=stage), \
+                        self.assertRaisesRegex(SystemExit, rf"{label} was signed by a different Apple team.*{remedy}"):
+                    sign.verify(Path(app), TEAM, None, None, stage=stage)
 
     def test_cached_managed_profile_and_explicit_certificate(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)), \

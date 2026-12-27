@@ -79,14 +79,21 @@ def mac_info(app):
     return int(version), int(info["CFBundleVersion"]), info["SillCommit"]
 
 
-def validate(root, release, running):
+def validate_archive(root, release):
     candidate, build, commit = mac_info(root / sign.APP)
-    require(candidate == release["number"] and candidate > running[0] and build > running[1] and commit != running[2]
+    require(candidate == release["number"]
             and commit == release["commit"] == (root / "COMMIT").read_text().strip(),
             "The release does not contain the expected newer Mac preview.")
     phone = sign.info(root / "Sill.xcarchive/Products/Applications/Sill.app/Info.plist")
     require(phone["CFBundleIdentifier"] == sign.IOS and phone["CFBundleVersion"] == str(build),
             "The iPhone archive and Mac preview do not match.")
+    return candidate, build, commit
+
+
+def validate(root, release, running):
+    candidate, build, commit = validate_archive(root, release)
+    require(candidate > running[0] and build > running[1] and commit != running[2],
+            "The release does not contain the expected newer Mac preview.")
     return str(build)
 
 
@@ -123,34 +130,41 @@ def prepare(item, running):
     with tempfile.TemporaryDirectory(dir=BASE) as temp:
         scratch = Path(temp)
         mac, dist = identity(item)
-        sign.verify(HOST, item["team"], mac, scratch)
-        emit("progress", f"Verifying and downloading preview {release['number']}…")
-        dest = scratch / "download"
-        dest.mkdir(mode=0o700)
-        root = feed.download(release, dest)
-        build = validate(root, release, running)
-        stage = scratch / "new"
-        stage.mkdir()
-        host = stage / sign.APP
-        (root / sign.APP).rename(host)
-        sign.run("codesign", "--verify", "--strict", host)
-        emit("progress", "Signing the Mac app with the saved identity…")
-        sign.run("codesign", "--force", "--options", "runtime", "--timestamp=none", "--sign", mac.fingerprint, host)
-        test = scratch / "verify"
-        test.mkdir()
-        sign.verify(host, mac.team, mac, test)
-        emit("progress", "Signing the iPhone app with Xcode. Approve any Keychain prompt on the Mac.")
-        archive = root / "Sill.xcarchive"
-        phone = sign.export(stage, scratch, mac.team, dist, item["udid"], archive=archive)
-        require(sign.info(phone / "Info.plist")["CFBundleVersion"] == build, "Xcode changed the iPhone build.")
-        ipa = stage / "iPhone/Sill-Voice.ipa"
-        record = dict(release, build=build, signing=item, ipa=renew.digest(ipa))
-        save(stage, record)
-        try:
-            renew.queue_upgrade(item["team"], item["udid"], archive, PENDING / "iPhone/Sill-Voice.ipa")
-        except (Exception, SystemExit):
-            emit("renewalWarning", "Could not stage automatic renewal. Re-enroll this build by USB to renew it.")
+        sign.verify(HOST, item["team"], mac, scratch, stage="Running Mac app")
+        build = stage_release(item, release, mac, dist, scratch,
+                              lambda root, record: validate(root, record, running))
     emit("prepared", f"Preview {release['number']} signed for both devices.", build=build)
+
+
+def stage_release(item, release, mac, dist, scratch, check):
+    """Always re-fetch through the verified feed. Never sign an installed bundle in place."""
+    emit("progress", f"Verifying and downloading preview {release['number']}…")
+    dest = scratch / "download"
+    dest.mkdir(mode=0o700)
+    root = feed.download(release, dest)
+    build = check(root, release)
+    stage = scratch / "new"
+    stage.mkdir()
+    host = stage / sign.APP
+    (root / sign.APP).rename(host)
+    sign.run("codesign", "--verify", "--strict", host)
+    emit("progress", "Signing the Mac app with the saved identity…")
+    sign.run("codesign", "--force", "--options", "runtime", "--timestamp=none", "--sign", mac.fingerprint, host)
+    test = scratch / "verify"
+    test.mkdir()
+    sign.verify(host, mac.team, mac, test, stage="New Mac app")
+    emit("progress", "Signing the iPhone app with Xcode. Approve any Keychain prompt on the Mac.")
+    archive = root / "Sill.xcarchive"
+    phone = sign.export(stage, scratch, mac.team, dist, item["udid"], archive=archive)
+    require(sign.info(phone / "Info.plist")["CFBundleVersion"] == build, "Xcode changed the iPhone build.")
+    ipa = stage / "iPhone/Sill-Voice.ipa"
+    record = dict(release, build=build, signing=item, ipa=renew.digest(ipa))
+    save(stage, record)
+    try:
+        renew.queue_upgrade(item["team"], item["udid"], archive, PENDING / "iPhone/Sill-Voice.ipa")
+    except (Exception, SystemExit):
+        emit("renewalWarning", "Could not stage automatic renewal. Re-enroll this build by USB to renew it.")
+    return build
 
 
 def offer(item, record):
@@ -193,7 +207,8 @@ def install(item, running, record):
         for index, path in enumerate([HOST, new]):
             scratch = stage / str(index)
             scratch.mkdir()
-            sign.verify(path, item["team"], signer, scratch)
+            sign.verify(path, item["team"], signer, scratch,
+                        stage="Running Mac app" if path == HOST else "New Mac app")
         swap(HOST, new)
         try:
             sign.run("codesign", "--verify", "--strict", HOST)

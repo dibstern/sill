@@ -92,7 +92,7 @@ jobs:
           mkdir -p "$out"
           ditto ".build/Sill Voice.app" "$out/Sill Voice.app"
           ditto "$RUNNER_TEMP/Sill.xcarchive" "$out/Sill.xcarchive"
-          cp Scripts/{Sign-Voice.command,Renew-Voice.command,voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py} "$out/"
+          cp Scripts/{Repair-Voice.command,voice_repair.py,voice_update.py,voice_release.py,Sign-Voice.command,Renew-Voice.command,voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py} "$out/"
           cp VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
           for size in 57 512; do
             sips -z "$size" "$size" Packaging/AppIcon.icon/Assets/Voice.png --out "$out/Voice${size}.png"
@@ -162,4 +162,4 @@ jobs:
           gh release create "$tag" Sill-Voice-Apple.zip Sill-Voice-Apple.zip.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Sill Voice • personal preview $GITHUB_RUN_NUMBER" \
-            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Brief dropouts automatically rejoin your current voice turn for up to five seconds. Includes a one-click Spaceman Voice updater in the waveform menu. Spaceman Voice now ships independently. See [setup](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#using-spaceman). Personal preview only. Requires hardware verification. Not a notarized or App Store release."
+            --notes "Independent fork of Saffsanity/sill. Includes the Mac host and native iPhone and iPad archive for local Apple signing. Brief dropouts automatically rejoin your current voice turn for up to five seconds. Includes a one-click Spaceman Voice updater in the waveform menu. If an older copy reports a different signing team, see [Repair an existing installation](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#repair-an-existing-installation). Spaceman Voice now ships independently. See [setup](https://github.com/dibstern/sill/blob/$GITHUB_SHA/VOICE.md#using-spaceman). Personal preview only. Requires hardware verification. Not a notarized or App Store release."
