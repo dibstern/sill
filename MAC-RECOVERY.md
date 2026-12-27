@@ -1,0 +1,9 @@
+# Sill Voice • Mac recovery for Preview 9
+
+Use the normal **Check for Updates** option when Preview 10 or newer is available. This separate Apple silicon patch is for the wait if GitHub cannot supply an Xcode 27 runner. It keeps the Preview 9 build number 2372 and records its own source commit so the next full preview can replace it. Your keys stay on your Mac.
+
+- **Mac only**. In Terminal inside the extracted Sill-Voice-Recovery folder, run `bash Sign-Mac-Recovery.command`. It uses the Mac certificate previously saved by Sign-Voice.command and prints the path to the new signed app. Quit Sill Voice and copy that signed app to Applications. This handles voice recovery and the two display exclusions. You can keep the Preview 9 phone client, which still has the older status messages and connection switching behaviour.
+- **Both devices**. To get the new iPhone toolbar and defer optional network changes during voice use immediately, connect and unlock your iPhone. Run `bash Install-With-iPhone.command` instead. This uses the included Mac app and builds the phone archive with your local Xcode 27.1 or later to preserve Duo hinge support. Follow the usual signing menu, choose your phone and choose **i** for an already registered phone. Copy the signed Mac app printed by the script to Applications. This local build option is independent of the GitHub runner.
+- **Spaceman**. Use the separate Spaceman-Voice-Mac.zip from this release with the instructions in VOICE.md. The updated Sill Voice app detects it. Keep the original Spaceman for rollback and run one copy at a time.
+
+Mute or quit Skydive before restarting the Mac host. If your old version erased your choice, enable **Allow Skydive Voice** once while disconnected. A confirmed stop or a reconnect cannot start listening on its own.

@@ -102,6 +102,12 @@ xcrun vtool -set-build-version macos "${minos:?vtool reported no deployment targ
     "$(xcrun --sdk macosx --show-sdk-version)" -output "$stage/Contents/MacOS/SillVoice" "$bin/SillMenuBar"
 cp Packaging/Info.plist "$stage/Contents/Info.plist"
 build_number="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+# The separate, manually installed Mac repair stays in the Preview 9 update cohort.
+# Leave build 2373 for the matching full Preview 10 Mac and iPhone update.
+if [[ "$release" = 0 && "${SILL_VOICE_PREVIEW:-}" = 9 && "${SILL_MAC_REPAIR:-}" = 1 ]]; then
+    build_number=2372
+    /usr/libexec/PlistBuddy -c 'Add :SillVoiceMacRepair bool true' "$stage/Contents/Info.plist"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$stage/Contents/Info.plist"
 # The commit this Sill is built from, sealed by its code signature (docs/one-click-update-plan.md §12d, R1):
 # Scripts/sign-update.sh signs a release only when its app names the commit of the tag whose trust it read.

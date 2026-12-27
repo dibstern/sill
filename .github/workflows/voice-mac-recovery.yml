@@ -1,0 +1,155 @@
+name: Sill Voice Mac recovery for Preview 9
+on:
+  push:
+    branches: [voice-mac-recovery]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sill-voice-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  apple:
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+    if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/voice-mac-recovery'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/select-xcode
+        with:
+          version: '26'
+          fallback: 'false'
+      - name: Check framing, host consent, audio routing and conversion
+        run: |
+          Tests/voice-signing/run.sh
+          Tests/voice-device/run.sh
+          Tests/voice-cache/run.sh
+          Tests/voice-renewal/run.sh
+          Tests/voice-share/run.sh
+          Tests/voice-release/run.sh
+          Tests/voice-update/run.sh
+          Tests/voice-offer/run.sh
+          Tests/voice-capture/run.sh
+          swiftc -parse-as-library Sources/SillMenuBar/StatusGlyph.swift Tests/voice-status/Checks.swift -o "$RUNNER_TEMP/voice-status"
+          "$RUNNER_TEMP/voice-status"
+          Tests/voice/run.sh
+          Tests/voice-host/run.sh
+          Tests/voice-client/run.sh
+          Tests/voice-spotlight/run.sh
+          Tests/voice-input/run.sh
+          Tests/voice-output/run.sh
+      - name: Build and check the Mac host
+        run: |
+          SILL_VOICE_PREVIEW=9 SILL_MAC_REPAIR=1 SILL_SIGN_IDENTITY=- Scripts/make-app.sh
+          app=".build/Sill Voice.app"
+          codesign --verify --strict --verbose "$app"
+          test -f "$app/Contents/Resources/Assets.car"
+          tools="$app/Contents/Resources/PersonalUpdate"
+          test "$(cat "$tools/PREVIEW")" = 9
+          test -s "$tools/voice_release.py"
+          /usr/bin/python3 -I -B "$tools/voice_update.py" status | grep -F 'Sign-Voice.command'
+          test -f "$app/Contents/Resources/AppIcon.icns"
+          test -x "$app/Contents/MacOS/SillVoice"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "Sill Voice"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.dibstern.sillvoice.mac
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SillCommit' "$app/Contents/Info.plist")" = "$GITHUB_SHA"
+      - name: Package and test the independently installable Mac repair
+        id: package
+        run: |
+          out="$RUNNER_TEMP/Sill-Voice-Recovery"
+          mkdir -p "$out/Source"
+          ditto ".build/Sill Voice.app" "$out/Sill Voice.app"
+          plist="$out/Sill Voice.app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = 2372
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SillVoiceMacRepair' "$plist")" = true
+          cp Scripts/{Sign-Mac-Recovery.command,Install-With-iPhone.command,Sign-Voice.command,Renew-Voice.command,voice-signing.py,voice-device.py,voice-renewal.py,voice_cache.py,voice-share.py} "$out/"
+          cp MAC-RECOVERY.md VOICE.md VOICE-PRIVACY.md LICENSE NOTICE "$out/"
+          cp "$out/Sill Voice.app/Contents/Resources/PersonalUpdate/"Voice*.png "$out/"
+          git archive HEAD Package.swift Sources iOSClient Packaging | tar -xf - -C "$out/Source"
+          echo "$GITHUB_SHA" > "$out/COMMIT"
+          bash -n "$out/Install-With-iPhone.command"
+          xcodebuild -list -project "$out/Source/iOSClient/Sill.xcodeproj"
+          cd "$RUNNER_TEMP"
+          ditto -c -k --keepParent --sequesterRsrc Sill-Voice-Recovery Sill-Voice-Recovery.zip
+          shasum -a 256 Sill-Voice-Recovery.zip > Sill-Voice-Recovery.zip.sha256
+          echo "digest=$(cut -d' ' -f1 Sill-Voice-Recovery.zip.sha256)" >> "$GITHUB_OUTPUT"
+          bash "$out/Sign-Mac-Recovery.command" --test-adhoc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Sill-Voice-Recovery
+          path: |
+            ${{ runner.temp }}/Sill-Voice-Recovery.zip
+            ${{ runner.temp }}/Sill-Voice-Recovery.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  compatibility:
+    name: Native Sill regression checks
+    if: github.repository == 'dibstern/sill' && github.ref == 'refs/heads/voice-mac-recovery'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/select-xcode
+        with:
+          version: '26'
+          fallback: 'false'
+      - name: Check Sill compatibility and update trust
+        run: |
+          Tests/checks/app-icon/run.sh
+          Tests/checks/home-device/run.sh
+          Tests/checks/version-label/run.sh
+          Tests/checks/policy/run.sh
+          Tests/checks/protocol/run.sh
+          for check in door-policy duo phone-portrait hardware-keyboard key-strokes key-repeat phone-key-row phone-keyboard-lift pinch-routing stream-zoom; do
+            "Tests/checks/$check/run.sh"
+          done
+          Tests/checks/update-policy/run.sh
+          Tests/checks/update-install/run.sh
+          Tests/checks/test-host/run.sh
+
+  publish:
+    name: Publish Mac recovery ${{ needs.apple.outputs.digest }}
+    needs: [apple, compatibility]
+    if: github.repository == 'dibstern/sill' && github.event_name == 'push' && github.ref == 'refs/heads/voice-mac-recovery'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify both archives and publish a separate optional Mac repair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_SHA: ${{ needs.apple.outputs.digest }}
+          SPACEMAN_SHA: 003e51e9cd63c1a3c84129f4e0fbf3e5dc52b257aebe93942600d4ae37a5c102
+        run: |
+          if gh release view voice-preview-10 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Full update already published."
+            exit 0
+          fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name Sill-Voice-Recovery
+          gh run download 52026930485 --repo "$GITHUB_REPOSITORY" --name Spaceman-Voice-Mac
+          test "$(sha256sum Sill-Voice-Recovery.zip | cut -d' ' -f1)" = "$APP_SHA"
+          test "$(sha256sum Spaceman-Voice-Mac.zip | cut -d' ' -f1)" = "$SPACEMAN_SHA"
+          sha256sum Spaceman-Voice-Mac.zip Sill-Voice-Recovery.zip > SHA256SUMS
+          gh release create voice-mac-recovery-9 Sill-Voice-Recovery.zip Spaceman-Voice-Mac.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Sill Voice • Mac recovery for Preview 9" \
+            --notes "Optional Mac repair while hosted Xcode 27 is unavailable. [Setup](https://github.com/dibstern/sill/blob/$GITHUB_SHA/MAC-RECOVERY.md). Apple silicon. Phone archive builds locally only if requested. Keeps your full Preview 10 upgrade available. Personal signing required. Independent forks of Sill and Spaceman."
