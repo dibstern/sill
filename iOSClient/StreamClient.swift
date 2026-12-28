@@ -484,7 +484,8 @@ final class StreamClient: ObservableObject {
     // Only a hint on this authenticated session. No update URL goes in defaults or the clipboard.
     @Published private(set) var voiceUpdateOffer: VoiceUpdateOffer?
     @Published private(set) var voiceUpdateDismissed = false
-    @Published private(set) var voiceUpdateNeedsPage = false
+    @Published var showingPhoneUpdate = false
+    @Published private(set) var voiceUpdateMessage: String?
     private var voiceUpdateTimeout: DispatchWorkItem?
 
     private func detachSessionFeatures() {
@@ -5092,25 +5093,30 @@ final class StreamClient: ObservableObject {
         voiceUpdateTimeout = nil
         voiceUpdateOffer = nil
         voiceUpdateDismissed = false
-        voiceUpdateNeedsPage = false
+        voiceUpdateMessage = nil
     }
 
     func dismissVoiceUpdate(_ id: UUID) {
         if voiceUpdateOffer?.id == id { voiceUpdateDismissed = true }
     }
 
-    /// The only URL handoff. A rejected installation offers a second, explicit
-    /// tap for the private page, and a late callback never affects another offer.
-    @MainActor func openVoiceUpdate(_ id: UUID, web: Bool) {
+    /// The browser backgrounds Sill before the system installation prompt.
+    /// A successful URL handoff says nothing about whether iOS installed the build.
+    @MainActor func openVoiceUpdate(_ id: UUID, web: Bool = true) {
         guard let offer = voiceUpdateOffer, offer.id == id else { return }
         guard voiceUpdateTrusted(offer), let c = connection,
               let url = offer.destination(web: web, from: ObjectIdentifier(c), now: Date().timeIntervalSince1970)
         else { clearVoiceUpdate(); return }
         noteAction()
         skydiveVoice.stop()
+        voiceUpdateMessage = web ? "Opening install page…" : "Requesting installation…"
         UIApplication.shared.open(url, options: [:]) { [weak self] opened in
-            guard let self, self.voiceUpdateOffer?.id == id, !opened else { return }
-            self.voiceUpdateNeedsPage = true
+            guard let self, self.voiceUpdateOffer?.id == id else { return }
+            if web {
+                self.voiceUpdateMessage = opened ? "Confirm Install, then go Home." : "Page unavailable. Try the direct installer in Settings."
+            } else {
+                self.voiceUpdateMessage = opened ? "No prompt? Open the install page." : "Open the install page instead."
+            }
         }
     }
 

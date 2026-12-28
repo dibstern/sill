@@ -1865,23 +1865,22 @@ private struct VoiceUpdateRows: View {
 
     var body: some View {
         Rows {
-            Button { client.openVoiceUpdate(id, web: false) } label: {
+            Button { client.openVoiceUpdate(id) } label: {
                 Label("Update Sill Voice to build \(build)", systemImage: "arrow.down.circle")
                     .rowFrame()
                     .contentShape(Rectangle())
             }
             RowDivider()
-            Button { client.openVoiceUpdate(id, web: true) } label: {
-                Label("Open private install page", systemImage: "safari")
+            Button { client.openVoiceUpdate(id, web: false) } label: {
+                Label("Try direct installer", systemImage: "iphone")
                     .rowFrame()
                     .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
         .foregroundStyle(Palette.accent)
-        Footnote(text: client.voiceUpdateNeedsPage
-                 ? "iOS couldn’t open the installer. Keep Tailscale connected and use the private install page on \(host)."
-                 : "Keep Tailscale connected to \(host) and confirm installation. Updating may interrupt this session.")
+        if let message = client.voiceUpdateMessage { Footnote(text: message) }
+        Footnote(text: "Update opens the private install page on \(host). Keep Tailscale connected, confirm Install and return to the Home Screen.")
     }
 }
 

@@ -19,9 +19,10 @@ enum RemoteTLS {
 final class UIApplication {
     static let shared = UIApplication()
     var urls: [URL] = []
+    var accepts = true
     func open(_ url: URL, options: [String: String], reply: (Bool) -> Void) {
         urls.append(url)
-        reply(false)  // Model a phone which refuses itms-services.
+        reply(accepts)
     }
 }
 
@@ -39,7 +40,8 @@ final class FakeClient {
     var freshPictureWait: Int?, goodbye: String?
     var macInfoVerified: (info: Info, fingerprint: Data)?
     var voiceUpdateOffer: VoiceUpdateOffer?
-    var voiceUpdateDismissed = false, voiceUpdateNeedsPage = false
+    var voiceUpdateDismissed = false
+    var voiceUpdateMessage: String?
     var voiceUpdateTimeout: DispatchWorkItem?
     func savedMac(_ id: String) -> Mac? { session }
     func noteAction() {}
@@ -119,21 +121,25 @@ final class FakeClient {
         client.dismissVoiceUpdate(id)
         client.receive(valid, on: c)
         precondition(client.voiceUpdateOffer?.id == id && client.voiceUpdateDismissed && app.urls.isEmpty)
+        client.openVoiceUpdate(id)
+        precondition(app.urls.count == 1 && app.urls[0].absoluteString == page)
+        precondition(client.voiceUpdateMessage?.contains("Confirm Install") == true)
+        app.accepts = false
+        client.openVoiceUpdate(id)
+        precondition(client.voiceUpdateMessage?.contains("unavailable") == true)
         client.openVoiceUpdate(id, web: false)
-        precondition(app.urls.count == 1 && client.voiceUpdateNeedsPage)
-        let install = URLComponents(url: app.urls[0], resolvingAgainstBaseURL: false)!
+        precondition(app.urls.count == 3 && client.voiceUpdateMessage?.contains("instead") == true)
+        let install = URLComponents(url: app.urls[2], resolvingAgainstBaseURL: false)!
         precondition(install.scheme == "itms-services")
         precondition(install.queryItems == [URLQueryItem(name: "action", value: "download-manifest"),
                                               URLQueryItem(name: "url", value: url)])
-        client.openVoiceUpdate(id, web: true)
-        precondition(app.urls.count == 2 && app.urls[1].absoluteString == page)
         client.receive(Data(), on: c)
-        precondition(client.voiceUpdateOffer == nil && !client.voiceUpdateDismissed && !client.voiceUpdateNeedsPage)
+        precondition(client.voiceUpdateOffer == nil && !client.voiceUpdateDismissed && client.voiceUpdateMessage == nil)
         client.receive(valid, on: c)
         client.openVoiceUpdate(id, web: false)
         client.macLocked = true
         client.openVoiceUpdate(client.voiceUpdateOffer!.id, web: true)
-        precondition(client.voiceUpdateOffer == nil && app.urls.count == 2)
+        precondition(client.voiceUpdateOffer == nil && app.urls.count == 3)
         client.macLocked = false
         client.receive(valid, on: c)
         client.voiceUpdateTimeout!.perform()

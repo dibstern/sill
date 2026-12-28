@@ -47,6 +47,11 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        // Keep the update sheet alive as the selected Mac connects and replaces ConnectScreen.
+        .sheet(isPresented: $client.showingPhoneUpdate) {
+            PhoneUpdateSheet(client: client)
+                .preferredColorScheme(.dark)
+        }
         // Tells MacMenuHub which window shows this session: the iPad's menu bar shows its menus while
         // it is the app's one window.
         .background(WindowSessionObserver(client: client))
@@ -1627,6 +1632,17 @@ struct ConnectScreen: View {
     private func column(_ layout: ConnectLayout) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             heading
+            if showingList {
+                Button { client.showingPhoneUpdate = true } label: {
+                    Label("Update Sill Voice", systemImage: "arrow.down.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
 
             if let link = client.pendingLink {
                 LinkConfirmation(link: link, pair: {
@@ -2239,6 +2255,58 @@ private struct ReconnectingVoiceBar: View {
             }
             .padding()
             .background(.regularMaterial)
+        }
+    }
+}
+
+private struct PhoneUpdateSheet: View {
+    @ObservedObject var client: StreamClient
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let version = VersionLabel.shown {
+                    Section("Installed") { Text(version.text) }
+                }
+                if let offer = client.voiceUpdateOffer {
+                    Section {
+                        Button { client.openVoiceUpdate(offer.id) } label: {
+                            Label("Install build \(offer.build)", systemImage: "safari")
+                        }
+                        if let message = client.voiceUpdateMessage { Text(message) }
+                    } header: {
+                        Text("Available from \(offer.host)")
+                    } footer: {
+                        Text("Tap Install Sill Voice in your browser, confirm and return to the Home Screen. Keep Tailscale connected until installation finishes.")
+                    }
+                } else {
+                    Section {
+                        Text("On your Mac, choose Check for Updates or Share iPhone Update in the Sill Voice menu. Keep Tailscale connected on both devices.")
+                        if client.connected {
+                            Text("Connected to \(client.macName). No newer build is being offered yet.")
+                        } else if client.savedMacs.isEmpty {
+                            Text("Pair a Mac first to receive its signed updates.")
+                        } else {
+                            ForEach(client.savedMacs, id: \.macID) { mac in
+                                Button("Connect to \(client.displayName(mac.macID))") {
+                                    client.connectRemotely(mac.macID)
+                                }
+                            }
+                            Text(client.status).foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("Updates from your Mac")
+                    } footer: {
+                        Text("Connecting starts a normal remote session. Closing this panel leaves the session open. Update links expire after 15 minutes.")
+                    }
+                }
+            }
+            .navigationTitle("Update Sill Voice")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
     }
 }

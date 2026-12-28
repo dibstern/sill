@@ -137,7 +137,7 @@ img {{width:88px;border-radius:22px}}a {{display:block;max-width:18rem;padding:1
 background:#6ff4df;color:#160b30;border-radius:16px;text-decoration:none;font-weight:650}}
 </style><img src="Voice512.png" alt=""><h1>Sill Voice</h1><p>Personal build {build}</p>
 <a href="{link}">Install Sill Voice</a>
-<p>Confirm the installation on this iPhone.<br>Keep Tailscale connected and the Mac awake.</p></html>"""
+<p>Confirm Install, then go to the Home Screen. Reopen Sill Voice after installation and check for build {build}.<br>Keep Tailscale connected and the Mac awake.</p></html>"""
     return base, {
         path: ("text/html; charset=utf-8", page.encode()),
         path + "manifest.plist": ("text/xml", manifest),

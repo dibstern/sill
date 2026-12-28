@@ -2404,17 +2404,16 @@ private struct VoiceUpdateChip: View {
     let build: String
 
     var body: some View {
-        let web = client.voiceUpdateNeedsPage
         HStack(spacing: 0) {
-            Button { client.openVoiceUpdate(id, web: web) } label: {
+            Button { client.openVoiceUpdate(id) } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: web ? "safari" : "arrow.down.circle.fill")
+                    Image(systemName: "arrow.down.circle.fill")
                         .foregroundStyle(Palette.accent)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(web ? "Open install page" : "Update Sill Voice")
+                        Text("Update Sill Voice")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Palette.text)
-                        Text("Build \(build) · Tailscale")
+                        Text(client.voiceUpdateMessage ?? "Build \(build) · Tailscale")
                             .font(.caption)
                             .foregroundStyle(Palette.muted)
                     }
@@ -2425,7 +2424,7 @@ private struct VoiceUpdateChip: View {
                 .padding(.leading, 14)
                 .contentShape(Rectangle())
             }
-            .accessibilityHint(web ? "Open the private install page in your browser." : "Request iOS installation from the paired Mac.")
+            .accessibilityHint("Open the private install page in your browser.")
             Button { client.dismissVoiceUpdate(id) } label: {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.semibold))
