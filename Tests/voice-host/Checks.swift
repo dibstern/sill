@@ -87,14 +87,33 @@ struct Checks {
         issue(.probe)
         issue(.start)
         precondition(!host.enabled && replies[first] == .disabled && output.started == 0)
+        var actions: [Bool] = []
+        host.updateMac = { install, reply in
+            actions.append(install)
+            reply(install ? .macInstalling : .macChecking)
+        }
+        issue(.macCheck, open: false)
+        issue(.macInstall, delay: 3)
+        issue(.macCheck, secondPhone: true)
+        precondition(actions.isEmpty)
+        issue(.macCheck)
+        issue(.macCheck)
+        issue(.macInstall)
+        precondition(actions == [false, true] && replies[first] == .macInstalling && !host.enabled)
         host.setEnabled(true)
         precondition(replies[first] == .ready)
+        host.installingUpdate = { true }
+        issue(.start)
+        precondition(output.started == 0 && replies[first] == .busy)
+        host.installingUpdate = { false }
         issue(.start, open: false)
         precondition(replies[first] == .failed)
         issue(.start, delay: 2)
         precondition(output.started == 0)
         issue(.probe, secondPhone: true)
         begin()
+        issue(.macInstall)
+        precondition(actions == [false, true] && replies[first] == .macBlocked)
         issue(.start, secondPhone: true)
         precondition(replies[second] == .busy)
         issue(pcm, secondPhone: true)

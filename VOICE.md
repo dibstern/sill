@@ -137,3 +137,9 @@ The fork uses separate keychain names and a separate update feed. The manual per
 For a public or unlisted release, confirm rights to the name and alternate icons, replace the App Store link and support information, validate privacy disclosures, supply a reviewable demo and test real devices first. The original project's App Store listing and approvals do not carry over.
 
 Read [the privacy notes](VOICE-PRIVACY.md) and [Apache 2.0 license](LICENSE). This fork has no affiliation with the upstream developer, OpenAI, Tailscale or BlackHole.
+
+### Update the Mac from a paired phone
+
+Install a preview with this feature on both devices first. Open **Update Sill Voice** on the phone and connect, or open the connected Mac’s settings. Stop Skydive, then choose **Update Sill Voice on Mac**. The unlocked Mac checks for a preview and signs it locally with its saved credentials. Xcode or Keychain may need attention on the Mac. If an update is staged, choose **Install and Restart** and confirm. All sessions disconnect when Sill Voice restarts. Reconnect and use **Share iPhone Update** on the Mac for the signed phone build.
+
+Voice permission is independent. If the phone shows **Retry Skydive**, a tap checks again and continues that start only if the same Mac responds ready within two seconds. If the Mac confirms voice is off, disconnect all devices and choose **Allow Skydive Voice** on the Mac. **Turn Off Skydive Voice** means permission is already enabled.

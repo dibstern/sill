@@ -238,8 +238,8 @@ enum MenuBuilder {
             } else if voice.state == .checkMicrophone {
                 note = "Show Skydive and mute it, or quit Skydive"
             }
-            menu.insert(MenuEntry(kind: .item, title: "Allow Skydive Voice", subtitle: note,
-                                  checked: voice.enabled, enabled: canChange, attention: voice.state == .checkMicrophone,
+            menu.insert(MenuEntry(kind: .item, title: voice.enabled ? "Turn Off Skydive Voice" : "Allow Skydive Voice", subtitle: note,
+                                  checked: false, enabled: canChange, attention: voice.state == .checkMicrophone,
                                   action: .setSkydiveVoice(!voice.enabled)), at: 1)
             if voice.enabled, !SkydiveAccess.granted {
                 let pane = PermissionsModel.usesOverride ? "System & App Protection Override" : "Accessibility"

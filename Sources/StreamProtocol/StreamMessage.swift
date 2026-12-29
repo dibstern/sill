@@ -283,6 +283,7 @@ extension Data {
 /// A versioned prefix keeps unrelated messages from being interpreted as voice controls.
 public enum SkydivePacket: Equatable, Sendable {
     case probe, ready, disabled, start, listening, stop, idle, failed, busy
+    case macCheck, macInstall, macChecking, macStaged, macCurrent, macInstalling, macBlocked, macError, macUnlock
     case pcm(Data)
     // Repeat mute while the phone mic is closed. Only resume can reopen the same turn.
     case mute, muted, resume
@@ -311,6 +312,7 @@ public enum SkydivePacket: Equatable, Sendable {
         case stop = 6, idle = 7, failed = 8, busy = 9, pcm = 10
         case mute = 11, muted = 12, resume = 13
         case resumable = 29, continuity = 30, rejoin = 31, rejoinMuted = 32, endTurn = 33
+        case macCheck = 34, macInstall = 35, macChecking = 36, macStaged = 37, macCurrent = 38, macInstalling = 39, macBlocked = 40, macError = 41, macUnlock = 42
     }
 
     public init?(payload: Data) {
@@ -329,6 +331,15 @@ public enum SkydivePacket: Equatable, Sendable {
         }
         guard payload.count == Self.controlSize + extra else { return nil }
         switch code {
+        case .macCheck: self = .macCheck
+        case .macInstall: self = .macInstall
+        case .macChecking: self = .macChecking
+        case .macStaged: self = .macStaged
+        case .macCurrent: self = .macCurrent
+        case .macInstalling: self = .macInstalling
+        case .macBlocked: self = .macBlocked
+        case .macError: self = .macError
+        case .macUnlock: self = .macUnlock
         case .probe: self = .probe
         case .ready: self = .ready
         case .disabled: self = .disabled
@@ -353,6 +364,15 @@ public enum SkydivePacket: Equatable, Sendable {
     public var message: StreamMessage {
         let code: Code
         switch self {
+        case .macCheck: code = .macCheck
+        case .macInstall: code = .macInstall
+        case .macChecking: code = .macChecking
+        case .macStaged: code = .macStaged
+        case .macCurrent: code = .macCurrent
+        case .macInstalling: code = .macInstalling
+        case .macBlocked: code = .macBlocked
+        case .macError: code = .macError
+        case .macUnlock: code = .macUnlock
         case .probe: code = .probe
         case .ready: code = .ready
         case .disabled: code = .disabled

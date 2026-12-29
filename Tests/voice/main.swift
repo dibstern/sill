@@ -23,6 +23,11 @@ for (n, packet) in packets.enumerated() {
         precondition(SkydivePacket(payload: corrupt) == nil)
     }
 }
+for packet in [SkydivePacket.macCheck, .macInstall, .macChecking, .macStaged, .macCurrent, .macInstalling, .macBlocked, .macError, .macUnlock] {
+    let payload = packet.message.payload
+    precondition(payload.count == 4 && SkydivePacket(payload: payload) == packet)
+    precondition(SkydivePacket(payload: payload + Data([0])) == nil)
+}
 for images in [false, true] {
     precondition(StreamMessage.maxClientPayload(for: .skydiveVoice, clipboardImages: images) == 964)
 }

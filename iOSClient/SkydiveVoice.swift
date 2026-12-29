@@ -21,6 +21,32 @@ final class SkydiveVoice: ObservableObject {
     }
     @Published private(set) var phase: Phase = .hidden
     @Published var warning: String?
+    private var pendingStart: (id: UUID, until: TimeInterval)?
+    @Published private(set) var macUpdate: SkydivePacket?
+    private var updateID = UUID()
+
+    func requestMacUpdate(install: Bool) {
+        guard peer?.state == .ready, !phase.active, scene == .active else {
+            macUpdate = .macBlocked
+            return
+        }
+        guard !install || macUpdate == .macStaged else { return }
+        let action: SkydivePacket = install ? .macInstall : .macCheck
+        macUpdate = action
+        send(action)
+        let id = UUID()
+        updateID = id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.updateID == id, self.macUpdate == action else { return }
+            self.macUpdate = .macError
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) { [weak self] in
+            guard let self, self.updateID == id,
+                  self.macUpdate == .macChecking || self.macUpdate == .macInstalling else { return }
+            self.macUpdate = .macError
+        }
+    }
+
     var onTurnEnded: (() -> Void)?
     private weak var peer: NWConnection?
     private weak var interruptedPeer: NWConnection?
@@ -62,6 +88,7 @@ final class SkydiveVoice: ObservableObject {
     /// Only the session's automatic reconnect path calls this. Teardown, switching
     /// Macs, closing a scene and a deliberate Disconnect always call detach().
     func transportLost() {
+        macUpdate = nil
         if phase == .reconnecting {
             if let peer { interruptedPeer = peer }
             peer = nil
@@ -124,6 +151,8 @@ final class SkydiveVoice: ObservableObject {
     }
 
     func detach() {
+        macUpdate = nil
+        updateID = UUID()
         defer { interruptedPeer = nil }
         guard peer != nil || phase != .hidden || warning != nil else { return }
         stop()
@@ -153,6 +182,7 @@ final class SkydiveVoice: ObservableObject {
         scene = new
         // iOS temporarily makes the scene inactive for the permission sheet itself.
         if new == .active {
+            if phase == .disabled || phase == .macLocked { send(.probe) }
             if phase == .permitted { begin() }
         } else if new == .background || (phase != .requesting && phase != .permitted) {
             stop()
@@ -196,7 +226,7 @@ final class SkydiveVoice: ObservableObject {
         case .hidden:
             return "Waiting for voice status. Check that the Mac is paired, unlocked and running an up-to-date version of Sill Voice."
         case .disabled:
-            return "Check that the Mac is unlocked. If Allow Skydive Voice is off in the Mac’s waveform menu, enable it while no devices are connected."
+            return "The Mac reports voice is off. Disconnect all devices, choose Allow Skydive Voice in the Mac’s waveform menu, then reconnect."
         case .macLocked: return Self.explain(.macLocked)
         case .recovering: return Self.explain(.recovering)
         case .checkMicrophone: return Self.explain(.checkMicrophone)
@@ -205,6 +235,21 @@ final class SkydiveVoice: ObservableObject {
     }
 
     func toggle() {
+        // Older Macs also sent disabled during a lock or interrupted stop.
+        // Keep this tap alive for one short round trip on this foreground socket.
+        if phase == .disabled, scene == .active, peer?.state == .ready {
+            guard pendingStart == nil else { pendingStart = nil; return }
+            warning = nil
+            let id = UUID()
+            pendingStart = (id, ProcessInfo.processInfo.systemUptime + 2)
+            send(.probe)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.pendingStart?.id == id else { return }
+                self.pendingStart = nil
+                self.warning = "The Mac didn’t answer. Reconnect and try Start again."
+            }
+            return
+        }
         if let availabilityHelp {
             warning = availabilityHelp
             if peer?.state == .ready { send(.probe) }
@@ -237,6 +282,7 @@ final class SkydiveVoice: ObservableObject {
     }
 
     func stop() {
+        pendingStart = nil
         switch phase {
         case .reconnecting:
             // If the transfer reached the Mac but its acknowledgement was lost,
@@ -276,7 +322,19 @@ final class SkydiveVoice: ObservableObject {
 
     func receive(_ packet: SkydivePacket, from connection: NWConnection) {
         guard peer === connection else { return }
+        if let pending = pendingStart, ProcessInfo.processInfo.systemUptime < pending.until {
+            switch packet {
+            case .ready, .disabled, .issue(.macLocked), .issue(.recovering), .issue(.checkMicrophone):
+                pendingStart = nil
+                availabilityForTap(packet)
+                return
+            default: break
+            }
+        }
         switch packet {
+        case .macChecking, .macStaged, .macCurrent, .macInstalling, .macBlocked, .macError, .macUnlock:
+            macUpdate = packet
+        case .macCheck, .macInstall: break
         case .ready:
             if phase == .reconnecting { requestRejoin() }
             else if phase.unavailable { availability(.ready) }
@@ -318,6 +376,17 @@ final class SkydiveVoice: ObservableObject {
         }
     }
 
+    private func availabilityForTap(_ packet: SkydivePacket) {
+        switch packet {
+        case .ready: availability(.ready); toggle(); return
+        case .issue(.macLocked): availability(.macLocked)
+        case .issue(.recovering): availability(.recovering)
+        case .issue(.checkMicrophone): availability(.checkMicrophone)
+        default: break
+        }
+        warning = availabilityHelp
+    }
+
     private static func explain(_ issue: SkydivePacket.Issue) -> String {
         switch issue {
         case .protection:
@@ -354,6 +423,7 @@ final class SkydiveVoice: ObservableObject {
     }
 
     private func reset(_ next: Phase) {
+        pendingStart = nil
         let ended = phase.active && !next.active
         turn = UUID()
         mic?.close()
@@ -525,7 +595,7 @@ struct SkydiveButtons: View {
     private var startTitle: String {
         switch phase {
         case .hidden, .checkMicrophone: return "Check"
-        case .disabled: return "Off"
+        case .disabled: return "Retry"
         case .macLocked: return "Locked"
         case .ready: return "Start"
         case .requesting, .permitted, .starting: return "Cancel"

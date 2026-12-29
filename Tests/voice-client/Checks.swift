@@ -143,6 +143,37 @@ struct Checks {
         expect(.ready)
         precondition(voice.warning == nil)
 
+        reply(.disabled)
+        voice.toggle()
+        expect(.disabled, [.probe])
+        precondition(voice.warning == nil)
+        reply(.ready)
+        expect(.requesting)
+        AVAudioApplication.grant(false)
+        voice.warning = nil
+        reply(.disabled)
+        voice.toggle()
+        clock.advance(3)
+        reply(.ready)
+        expect(.ready, [.probe])
+        voice.warning = nil
+        reply(.disabled)
+        voice.toggle()
+        voice.sceneChanged(.background)
+        reply(.ready)
+        voice.sceneChanged(.active)
+        expect(.ready, [.probe])
+        precondition(AVAudioApplication.pending == nil)
+        voice.requestMacUpdate(install: true)
+        expect(.ready)
+        voice.requestMacUpdate(install: false)
+        expect(.ready, [.macCheck])
+        reply(.macChecking)
+        reply(.macStaged)
+        voice.requestMacUpdate(install: true)
+        expect(.ready, [.macInstall])
+        reply(.macInstalling)
+
         // Asynchronous host cleanup and lock updates can arrive before any attempt,
         // or interrupt a live one. There is no setup alert or automatic microphone restart.
         let unavailable: [(SkydivePacket, SkydiveVoice.Phase, String)] = [

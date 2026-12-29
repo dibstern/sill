@@ -25,7 +25,7 @@ struct SkydiveBudget {
             // socket usable again. Reserve a separate, bounded handover burst.
             guard transfers >= 1, pending < 17 else { return false }
             transfers -= 1
-        case .probe, .start, .mute, .resume:
+        case .probe, .start, .mute, .resume, .macCheck, .macInstall:
             // Reserve the final control token and queue slot for Stop even on rapid toggles.
             guard controls >= 2, pending < 17 else { return false }
             controls -= 1
@@ -70,6 +70,10 @@ package final class SkydiveHost {
     var unlocked: () -> Bool = { false }
     var send: (SkydivePacket, ID) -> Void = { _, _ in }
 
+    // The updater accepts only two fixed actions from a live paired session.
+    package var updateMac: (@MainActor (Bool, @escaping @MainActor (SkydivePacket) -> Void) -> Void)?
+    package var installingUpdate: @MainActor () -> Bool = { false }
+    private var nextCheck: TimeInterval = 0
     private let output: SkydiveOutput
     private var peers = Set<ID>()
     private var owner: ID?
@@ -152,8 +156,8 @@ package final class SkydiveHost {
 
     // Only a locally disabled preference warrants telling a peer to change Mac permissions.
     private var availability: SkydivePacket {
-        guard enabled else { return .disabled }
         guard unlocked() else { return .issue(.macLocked) }
+        guard enabled else { return .disabled }
         if state == .recovering { return .issue(.recovering) }
         if state == .checkMicrophone { return .issue(.checkMicrophone) }
         return .ready
@@ -170,6 +174,18 @@ package final class SkydiveHost {
         }
         if packet == .probe { peers.insert(id) }
         guard peers.contains(id) else { return }
+        if packet == .macCheck || packet == .macInstall {
+            guard arrivedUnlocked, unlocked() else { send(.macUnlock, id); return }
+            let time = now()
+            guard state == .idle, time - arrival < 2, let updateMac,
+                  packet == .macInstall || time >= nextCheck else { send(.macBlocked, id); return }
+            if packet == .macCheck { nextCheck = time + 10 }
+            updateMac(packet == .macInstall) { [weak self] response in
+                guard let self, self.peers.contains(id), self.trusted(id), self.unlocked() else { return }
+                self.send(response, id)
+            }
+            return
+        }
         guard available, arrivedUnlocked else {
             // A queued command may predate an unlock. Reject it without latching a stale lock.
             if owner == id { finish(.idle) }
@@ -196,7 +212,7 @@ package final class SkydiveHost {
             send(.idle, id)
         case .start:
             if state == .reconnecting, time >= deadline { finish(.idle) }
-            guard owner == nil && state == .idle else {
+            guard owner == nil && state == .idle && !installingUpdate() else {
                 if owner != id { send(.busy, id) }
                 return
             }

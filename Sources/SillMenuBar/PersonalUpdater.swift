@@ -1,6 +1,7 @@
 // Personal Sill Voice previews only. The stable release updater stays separate.
 import AppKit
 import Observation
+import StreamProtocol
 import SwiftUI
 
 @MainActor @Observable
@@ -29,6 +30,18 @@ final class PersonalUpdater {
     func start(model: AppModel) {
         guard available, !model.synthetic else { return }
         self.model = model
+        model.coordinator?.skydive?.installingUpdate = { [weak self] in self?.installing == true }
+        model.coordinator?.skydive?.updateMac = { [weak self] install, reply in
+            guard let self, !self.busy, !self.spaceman.busy, !install || self.macReady else {
+                reply(.macBlocked)
+                return
+            }
+            if !install && self.macReady {
+                reply(.macStaged)
+                return
+            }
+            self.run(install ? "install" : "prepare", reply: reply)
+        }
         run("status")
     }
 
@@ -62,7 +75,7 @@ final class PersonalUpdater {
         sharing = false
     }
 
-    private func run(_ command: String) {
+    private func run(_ command: String, reply: (@MainActor (SkydivePacket) -> Void)? = nil) {
         guard let helper, !busy, !spaceman.busy, let model, !model.synthetic else { return }
         let task = Process()
         let pipe = Pipe()
@@ -74,9 +87,11 @@ final class PersonalUpdater {
         task.standardError = FileHandle.nullDevice
         task.standardInput = FileHandle.nullDevice
         do { try task.run() } catch {
+            reply?(.macError)
             status = "Couldn’t start the update helper. Check your Xcode installation."
             return
         }
+        reply?(command == "install" ? .macInstalling : .macChecking)
         worker = task
         busy = true
         installing = command == "install"
@@ -111,13 +126,17 @@ final class PersonalUpdater {
             case "prepared":
                 phoneReady = true
                 macReady = true
-                share()
+                if let reply { reply(.macStaged) } else { share() }
+            case "current": reply?(.macCurrent)
+            case "error":
+                if command == "install" { macReady = false }
+                reply?(.macError)
             case "staged": macReady = true; phoneReady = true
             case "available": phoneReady = true
             case "installed":
                 // Quit from the main run loop so AppDelegate can complete asynchronous teardown.
                 DispatchQueue.main.async { model.permissions.relaunch() }
-            case nil: status = "The helper stopped. Check Xcode and retry."
+            case nil: reply?(.macError); status = "The helper stopped. Check Xcode and retry."
             default: break
             }
         }

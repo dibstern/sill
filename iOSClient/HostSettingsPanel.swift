@@ -637,6 +637,8 @@ struct HostSettingsPanel: View {
     /// Mac's adds its group here (a `Rows` and its `Footnote`).
     @ViewBuilder private var macPart: some View {
         VStack(alignment: .leading, spacing: 0) {
+            MacUpdateButton(voice: client.skydiveVoice, mac: mac)
+                .padding(.vertical, 12)
             if let offer = client.voiceUpdateOffer {
                 VoiceUpdateRows(client: client, id: offer.id, build: offer.build, host: offer.host)
             }

@@ -2259,6 +2259,47 @@ private struct ReconnectingVoiceBar: View {
     }
 }
 
+struct MacUpdateButton: View {
+    @ObservedObject var voice: SkydiveVoice
+    let mac: String
+    @State private var confirming = false
+
+    private var detail: String? {
+        switch voice.macUpdate {
+        case .macCheck, .macInstall: return "Waiting for the Mac…"
+        case .macChecking: return "Checking and signing on the Mac. Approve any Keychain prompts there."
+        case .macStaged: return "Update ready. Restart Sill Voice to finish."
+        case .macInstalling: return "Installing… Reconnect after Sill Voice reopens."
+        case .macCurrent: return "Sill Voice on this Mac is up to date."
+        case .macUnlock: return "Unlock the Mac and try again."
+        case .macBlocked: return "Use a paired connection, stop Skydive and finish any update or sharing on the Mac. Retry in 10 seconds."
+        case .macError: return "Check the Mac’s update status. Older versions need one update from the Mac first."
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        let staged = voice.macUpdate == .macStaged
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if staged { confirming = true } else { voice.requestMacUpdate(install: false) }
+            } label: {
+                Label(staged ? "Install and Restart Sill Voice" : "Update Sill Voice on Mac",
+                      systemImage: "desktopcomputer")
+            }
+            .buttonStyle(.bordered)
+            .disabled(voice.macUpdate == .macCheck || voice.macUpdate == .macInstall ||
+                      voice.macUpdate == .macChecking || voice.macUpdate == .macInstalling)
+            .confirmationDialog("Restart Sill Voice on \(mac)?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Install and Restart", role: .destructive) { voice.requestMacUpdate(install: true) }
+            } message: {
+                Text("All devices will disconnect. Reconnect once Sill Voice reopens.")
+            }
+            if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+}
+
 private struct PhoneUpdateSheet: View {
     @ObservedObject var client: StreamClient
     @Environment(\.dismiss) private var dismiss
@@ -2268,6 +2309,11 @@ private struct PhoneUpdateSheet: View {
             List {
                 if let version = VersionLabel.shown {
                     Section("Installed") { Text(version.text) }
+                }
+                if client.connected {
+                    Section(client.macName) {
+                        MacUpdateButton(voice: client.skydiveVoice, mac: client.macName)
+                    }
                 }
                 if let offer = client.voiceUpdateOffer {
                     Section {
