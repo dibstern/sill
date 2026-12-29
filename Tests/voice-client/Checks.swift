@@ -164,6 +164,12 @@ struct Checks {
         voice.sceneChanged(.active)
         expect(.ready, [.probe])
         precondition(AVAudioApplication.pending == nil)
+        let receipt = Data(repeating: 4, count: SkydivePacket.ticketSize)
+        voice.confirmCurrent(receipt, from: other)
+        voice.confirmCurrent(Data(), from: mac)
+        expect(.ready)
+        voice.confirmCurrent(receipt, from: mac)
+        expect(.ready, [.phoneCurrent(receipt)])
         voice.requestMacUpdate(install: true)
         expect(.ready)
         voice.requestMacUpdate(install: false)
@@ -227,7 +233,10 @@ struct Checks {
             expect(.ready)
             precondition(diagnostics.insert(voice.warning!).inserted)
             if issue == .protection { precondition(voice.warning!.contains("System & App Protection Override")) }
-            if issue == .launcher { precondition(voice.warning!.contains("Control-Space")) }
+            if issue == .launcher {
+                precondition(voice.retryVoice && voice.warning!.contains("Retry Voice"))
+                precondition(voice.warning!.contains("Control-Space"))
+            }
         }
         let startupError = voice.warning!
         reply(.issue(.recovering))

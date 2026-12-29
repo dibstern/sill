@@ -8,8 +8,10 @@ struct VoiceUpdateOffer {
         let url: String
         let build: String
         let expires: Int64
+        let receipt: Data?
     }
 
+    let currentReceipt: Data?
     let id = UUID()
     let build: String
     let expires: TimeInterval
@@ -18,11 +20,11 @@ struct VoiceUpdateOffer {
     private let install: URL
     private let page: URL
 
-    init?(_ data: Data, from peer: ObjectIdentifier, installed: String, now: TimeInterval) {
+    init?(_ data: Data, from peer: ObjectIdentifier, installed: String, now: TimeInterval, includeCurrent: Bool = false) {
         guard !data.isEmpty, data.count <= 1024,
               let offer = try? JSONDecoder().decode(Payload.self, from: data),
               let version = UInt64(offer.build), String(version) == offer.build, offer.build.count <= 10,
-              let current = UInt64(installed), version > current,
+              let current = UInt64(installed), version > current || (includeCurrent && offer.receipt?.count == 16),
               Double(offer.expires) > now, Double(offer.expires) <= now + 960 else { return nil }
 
         // Match the entire unescaped string. No credentials, additional path,
@@ -39,6 +41,7 @@ struct VoiceUpdateOffer {
               let install = URL(string: "itms-services://?action=download-manifest&url=" + encoded)
         else { return nil }
 
+        currentReceipt = version <= current ? offer.receipt : nil
         self.host = host
         self.peer = peer
         self.install = install
@@ -58,7 +61,7 @@ struct VoiceUpdateOffer {
 
     /// Recheck time and sender on tap. The caller also revalidates the TLS pin.
     func destination(web: Bool, from sender: ObjectIdentifier, now: TimeInterval) -> URL? {
-        guard sender == peer, now < expires, expires <= now + 960 else { return nil }
+        guard currentReceipt == nil, sender == peer, now < expires, expires <= now + 960 else { return nil }
         return web ? page : install
     }
 }

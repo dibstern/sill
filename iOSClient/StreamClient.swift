@@ -5074,8 +5074,13 @@ final class StreamClient: ObservableObject {
         guard connection === c else { return }
         let now = Date().timeIntervalSince1970
         guard let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-              let offer = VoiceUpdateOffer(data, from: ObjectIdentifier(c), installed: installed, now: now),
+              let offer = VoiceUpdateOffer(data, from: ObjectIdentifier(c), installed: installed, now: now, includeCurrent: true),
               voiceUpdateTrusted(offer) else { clearVoiceUpdate(); return }
+        if let receipt = offer.currentReceipt {
+            clearVoiceUpdate()
+            skydiveVoice.confirmCurrent(receipt, from: c)
+            return
+        }
         if let old = voiceUpdateOffer, offer.repeats(old) { return }
         clearVoiceUpdate()
         voiceUpdateOffer = offer

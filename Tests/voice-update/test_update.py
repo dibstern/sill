@@ -271,6 +271,8 @@ class PersonalUpdate(unittest.TestCase):
         offer, closed = self.events()[-2:]
         self.assertEqual((offer["event"], offer["url"], offer["build"], offer["expires"]),
                          ("offer", LINK, "2372", 1800000000))
+        self.assertEqual(len(update.base64.b64decode(offer["receipt"], validate=True)), 16)
+        self.assertNotIn("tap Update", offer["message"])
         self.assertEqual(closed["event"], "closed")
         self.assertNotIn(PHONE, self.output.getvalue())
         self.assertNotIn(MAC.fingerprint, self.output.getvalue())

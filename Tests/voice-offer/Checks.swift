@@ -32,7 +32,11 @@ final class FakeClient {
         struct Address { var host: String, kind = "vpn" }
         var addresses: [Address]
     }
-    struct Voice { func stop() {} }
+    final class Voice {
+        var receipts: [Data] = []
+        func confirmCurrent(_ receipt: Data, from connection: NWConnection) { receipts.append(receipt) }
+        func stop() {}
+    }
     let skydiveVoice = Voice()
     var session: Mac? = Mac()
     var connection: NWConnection? = NWConnection()
@@ -63,6 +67,21 @@ final class FakeClient {
         func parse(_ bytes: Data) -> VoiceUpdateOffer? {
             VoiceUpdateOffer(bytes, from: ObjectIdentifier(c), installed: "2371", now: Double(now))
         }
+        let receipt = Data(repeating: 7, count: 16)
+        func offered(_ build: String, life: Int = 900) -> Data {
+            try! JSONSerialization.data(withJSONObject: ["url": url, "build": build, "expires": now + life,
+                                                        "receipt": receipt.base64EncodedString()])
+        }
+        client.receive(offered("2371"), on: stale)
+        client.receive(offered("2371", life: -1), on: c)
+        client.receive(packet(url, build: "2371"), on: c)
+        client.macLocked = true
+        client.receive(offered("2371"), on: c)
+        client.macLocked = false
+        client.receive(offered("2372"), on: c)
+        precondition(client.voiceUpdateOffer != nil && client.skydiveVoice.receipts.isEmpty)
+        client.receive(offered("2371"), on: c)
+        precondition(client.voiceUpdateOffer == nil && client.skydiveVoice.receipts == [receipt])
         let valid = packet(url)
         let limit = StreamMessage.maxHostPayload(for: .voiceUpdate)
         precondition(limit == 1024 && valid.count <= limit)

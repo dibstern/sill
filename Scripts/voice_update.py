@@ -1,4 +1,5 @@
 """Personal preview updater. Run only the helper sealed into the installed Mac app."""
+import base64
 import ctypes
 import fcntl
 import importlib.util
@@ -176,8 +177,8 @@ def offer(item, record):
         require(sign.info(app / "Info.plist")["CFBundleVersion"] == record["build"], "Unexpected phone build.")
     owner = os.getppid()
     def ready(url, expires):
-        emit("offer", "On your paired iPhone, tap Update and approve installation.",
-             url=url, build=record["build"], expires=expires)
+        emit("offer", f"Sharing iPhone build {record['build']}. Reconnect after installing to confirm.",
+             receipt=base64.b64encode(os.urandom(16)).decode("ascii"), url=url, build=record["build"], expires=expires)
     share.share(ipa, record["build"], on_ready=ready, cancelled=lambda: os.getppid() != owner)
     emit("closed", "The private link has closed.")
 

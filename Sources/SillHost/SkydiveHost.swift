@@ -25,7 +25,7 @@ struct SkydiveBudget {
             // socket usable again. Reserve a separate, bounded handover burst.
             guard transfers >= 1, pending < 17 else { return false }
             transfers -= 1
-        case .probe, .start, .mute, .resume, .macCheck, .macInstall:
+        case .probe, .start, .mute, .resume, .macCheck, .macInstall, .phoneCurrent:
             // Reserve the final control token and queue slot for Stop even on rapid toggles.
             guard controls >= 2, pending < 17 else { return false }
             controls -= 1
@@ -71,6 +71,7 @@ package final class SkydiveHost {
     var send: (SkydivePacket, ID) -> Void = { _, _ in }
 
     // The updater accepts only two fixed actions from a live paired session.
+    package var phoneCurrent: (@MainActor (Data) -> Void)?
     package var updateMac: (@MainActor (Bool, @escaping @MainActor (SkydivePacket) -> Void) -> Void)?
     package var installingUpdate: @MainActor () -> Bool = { false }
     private var nextCheck: TimeInterval = 0
@@ -174,6 +175,11 @@ package final class SkydiveHost {
         }
         if packet == .probe { peers.insert(id) }
         guard peers.contains(id) else { return }
+        if case .phoneCurrent(let receipt) = packet {
+            guard arrivedUnlocked, unlocked(), now() - arrival < 2 else { return }
+            phoneCurrent?(receipt)
+            return
+        }
         if packet == .macCheck || packet == .macInstall {
             guard arrivedUnlocked, unlocked() else { send(.macUnlock, id); return }
             let time = now()

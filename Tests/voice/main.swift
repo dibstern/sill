@@ -23,6 +23,10 @@ for (n, packet) in packets.enumerated() {
         precondition(SkydivePacket(payload: corrupt) == nil)
     }
 }
+let receipt = SkydivePacket.phoneCurrent(ticket).message.payload
+precondition(SkydivePacket(payload: receipt) == .phoneCurrent(ticket))
+precondition(SkydivePacket(payload: receipt.dropLast()) == nil)
+precondition(SkydivePacket(payload: receipt + Data([0])) == nil)
 for packet in [SkydivePacket.macCheck, .macInstall, .macChecking, .macStaged, .macCurrent, .macInstalling, .macBlocked, .macError, .macUnlock] {
     let payload = packet.message.payload
     precondition(payload.count == 4 && SkydivePacket(payload: payload) == packet)

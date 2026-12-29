@@ -20,10 +20,16 @@ final class SkydiveVoice: ObservableObject {
         var canCapture: Bool { self == .starting || self == .resuming }
     }
     @Published private(set) var phase: Phase = .hidden
+    @Published private(set) var retryVoice = false
     @Published var warning: String?
     private var pendingStart: (id: UUID, until: TimeInterval)?
     @Published private(set) var macUpdate: SkydivePacket?
     private var updateID = UUID()
+
+    func confirmCurrent(_ receipt: Data, from connection: NWConnection) {
+        guard peer === connection, receipt.count == SkydivePacket.ticketSize else { return }
+        send(.phoneCurrent(receipt))
+    }
 
     func requestMacUpdate(install: Bool) {
         guard peer?.state == .ready, !phase.active, scene == .active else {
@@ -151,6 +157,7 @@ final class SkydiveVoice: ObservableObject {
     }
 
     func detach() {
+        retryVoice = false
         macUpdate = nil
         updateID = UUID()
         defer { interruptedPeer = nil }
@@ -334,7 +341,7 @@ final class SkydiveVoice: ObservableObject {
         switch packet {
         case .macChecking, .macStaged, .macCurrent, .macInstalling, .macBlocked, .macError, .macUnlock:
             macUpdate = packet
-        case .macCheck, .macInstall: break
+        case .macCheck, .macInstall, .phoneCurrent: break
         case .ready:
             if phase == .reconnecting { requestRejoin() }
             else if phase.unavailable { availability(.ready) }
@@ -356,13 +363,17 @@ final class SkydiveVoice: ObservableObject {
             if phase == .reconnecting { rejoined(muted: false); return }
             // The only other path into capture requires an explicit tap.
             guard phase.canCapture, scene == .active else { return }
+            retryVoice = false
             if phase == .starting { registerTurn() }
             capture()
         case .issue(let reason):
             guard phase.active else { return }
             let show = phase != .stopping
             reset(.ready)
-            if show { warning = Self.explain(reason) }
+            if show {
+                retryVoice = reason == .launcher || reason == .alreadyActive || reason == .press || reason == .confirmation
+                warning = Self.explain(reason)
+            }
         case .idle, .failed, .busy:
             guard !phase.unavailable else { return }
             let hadTurn = phase.active && phase != .stopping
@@ -400,7 +411,7 @@ final class SkydiveVoice: ObservableObject {
         case .launch:
             return "Couldn’t open Skydive or it quit. Start it from ChatGPT on your Mac and try again."
         case .launcher:
-            return "Couldn’t find Skydive’s voice control. Show Skydive on the current desktop using its shortcut (usually Control-Space). Check your launcher language is English."
+            return "Skydive opened, but voice didn’t connect. The iPhone mic is off. Tap Retry Voice. If the launcher is hidden, show it with Control-Space first."
         case .alreadyActive:
             return "Skydive is already listening or connecting on the Mac. Mute it there first so Sill Voice can start with the iPhone microphone."
         case .blackHole:
@@ -592,12 +603,13 @@ struct SkydiveButtons: View {
     let noteAction: () -> Void
 
     private var phase: SkydiveVoice.Phase { voice.phase }
+    private var targetTitle: String { phase == .ready && voice.retryVoice ? "Voice" : "Skydive" }
     private var startTitle: String {
         switch phase {
         case .hidden, .checkMicrophone: return "Check"
         case .disabled: return "Retry"
         case .macLocked: return "Locked"
-        case .ready: return "Start"
+        case .ready: return voice.retryVoice ? "Retry" : "Start"
         case .requesting, .permitted, .starting: return "Cancel"
         case .reconnecting: return "Cancel"
         case .recovering, .stopping: return "Ending"
@@ -610,7 +622,7 @@ struct SkydiveButtons: View {
         case .hidden, .recovering: return "hourglass"
         case .disabled, .macLocked: return "lock.fill"
         case .checkMicrophone: return "exclamationmark.triangle.fill"
-        case .ready: return "play.fill"
+        case .ready: return voice.retryVoice ? "arrow.clockwise" : "play.fill"
         default: return "stop.fill"
         }
     }
@@ -620,6 +632,7 @@ struct SkydiveButtons: View {
         case .muting: return "Muting"
         case .reconnecting, .stopping, .hidden, .disabled, .macLocked, .recovering, .checkMicrophone: return "Mic off"
         case .requesting, .permitted, .starting, .resuming: return "Cancel"
+        case .ready where voice.retryVoice: return "Mic off"
         case .muted, .ready: return "Unmute"
         }
     }
@@ -631,7 +644,7 @@ struct SkydiveButtons: View {
             : phase == .muted || phase == .muting ? .orange : Palette.barLabel
         HStack(spacing: gap) {
             BarButton(open: phase.active, width: width, height: height, radius: radius,
-                      accessibilityLabel: phase == .reconnecting ? "Cancel Skydive reconnection" : startTitle + " Skydive", action: {
+                      accessibilityLabel: phase == .reconnecting ? "Cancel Skydive reconnection" : startTitle + " " + targetTitle, action: {
                           noteAction()
                           voice.toggle()
                       }) {
@@ -642,7 +655,7 @@ struct SkydiveButtons: View {
                         Text(startTitle).font(.system(size: 13, weight: .bold))
                     }
                     .frame(height: 21)
-                    Text(phase == .reconnecting ? "Reconnecting" : "Skydive").font(.system(size: 11, weight: .medium))
+                    Text(phase == .reconnecting ? "Reconnecting" : targetTitle).font(.system(size: 11, weight: .medium))
                 }
                 .lineLimit(1).minimumScaleFactor(0.73)
                 .foregroundStyle(startColor)

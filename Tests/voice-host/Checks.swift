@@ -87,6 +87,15 @@ struct Checks {
         issue(.probe)
         issue(.start)
         precondition(!host.enabled && replies[first] == .disabled && output.started == 0)
+        var receipts: [Data] = []
+        let receipt = Data(repeating: 7, count: 16)
+        host.phoneCurrent = { receipts.append($0) }
+        issue(.phoneCurrent(receipt), open: false)
+        issue(.phoneCurrent(receipt), delay: 3)
+        issue(.phoneCurrent(receipt), secondPhone: true)
+        precondition(receipts.isEmpty)
+        issue(.phoneCurrent(receipt))
+        precondition(receipts == [receipt] && !host.enabled)
         var actions: [Bool] = []
         host.updateMac = { install, reply in
             actions.append(install)

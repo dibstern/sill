@@ -12,8 +12,11 @@ final class PersonalUpdater {
         let build: String?
         let url: String?
         let expires: Int?
+        let receipt: Data?
     }
 
+    private var confirmed = false
+    private var outstanding: Event?
     private let helper = Bundle.main.url(forResource: "voice_update", withExtension: "py", subdirectory: "PersonalUpdate")
     let spaceman = SpacemanUpdater()
     var available: Bool { helper != nil }
@@ -31,6 +34,13 @@ final class PersonalUpdater {
         guard available, !model.synthetic else { return }
         self.model = model
         model.coordinator?.skydive?.installingUpdate = { [weak self] in self?.installing == true }
+        model.coordinator?.skydive?.phoneCurrent = { [weak self] receipt in
+            guard let self, self.sharing, let offer = self.outstanding, offer.receipt == receipt,
+                  let expiry = offer.expires, Double(expiry) > Date().timeIntervalSince1970 else { return }
+            self.confirmed = true
+            self.status = "Paired iPhone is up to date. Closing the private link…"
+            self.stop()
+        }
         model.coordinator?.skydive?.updateMac = { [weak self] install, reply in
             guard let self, !self.busy, !self.spaceman.busy, !install || self.macReady else {
                 reply(.macBlocked)
@@ -72,6 +82,7 @@ final class PersonalUpdater {
 
     private func clearOffer() {
         if sharing { model?.coordinator?.setPhoneUpdate(Data()) }
+        outstanding = nil
         sharing = false
     }
 
@@ -107,10 +118,15 @@ final class PersonalUpdater {
                     case "renewalWarning": warning = item.message
                     case "offer":
                         guard command == "share", item.url != nil, item.expires != nil,
-                              item.build != nil, data.count <= 1024 else { continue }
+                              item.build != nil, item.receipt?.count == SkydivePacket.ticketSize, data.count <= 1024 else { continue }
                         status = item.message
+                        confirmed = false
+                        outstanding = item
                         sharing = true
                         model.coordinator?.setPhoneUpdate(data)
+                    case "closed" where command == "share" && confirmed:
+                        status = macReady ? "Paired iPhone is up to date. Choose Update Mac to restart." : "Paired iPhone is up to date."
+                        result = item.event
                     case "prepared", "staged", "available", "current", "error", "closed", "installed":
                         status = item.message
                         result = item.event
@@ -170,7 +186,7 @@ struct PersonalUpdatesSection: View {
         } header: {
             Text("Sill Voice previews")
         } footer: {
-            Text("A check downloads and signs newer builds on this Mac. The iPhone installer is shared for up to 15 minutes over your Tailscale account. HTTPS certificates publish the Mac’s DNS name. Finish installing on the phone, then stop sharing to restart the Mac.")
+            Text("A check downloads and signs newer builds on this Mac. The iPhone installer is shared for up to 15 minutes over your Tailscale account. HTTPS certificates publish the Mac’s DNS name. Reconnect the updated iPhone to close sharing automatically, or stop sharing manually before restarting the Mac.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

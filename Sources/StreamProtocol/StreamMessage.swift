@@ -284,6 +284,7 @@ extension Data {
 public enum SkydivePacket: Equatable, Sendable {
     case probe, ready, disabled, start, listening, stop, idle, failed, busy
     case macCheck, macInstall, macChecking, macStaged, macCurrent, macInstalling, macBlocked, macError, macUnlock
+    case phoneCurrent(Data)  // echo the random receipt for this offer only
     case pcm(Data)
     // Repeat mute while the phone mic is closed. Only resume can reopen the same turn.
     case mute, muted, resume
@@ -312,7 +313,7 @@ public enum SkydivePacket: Equatable, Sendable {
         case stop = 6, idle = 7, failed = 8, busy = 9, pcm = 10
         case mute = 11, muted = 12, resume = 13
         case resumable = 29, continuity = 30, rejoin = 31, rejoinMuted = 32, endTurn = 33
-        case macCheck = 34, macInstall = 35, macChecking = 36, macStaged = 37, macCurrent = 38, macInstalling = 39, macBlocked = 40, macError = 41, macUnlock = 42
+        case macCheck = 34, macInstall = 35, macChecking = 36, macStaged = 37, macCurrent = 38, macInstalling = 39, macBlocked = 40, macError = 41, macUnlock = 42, phoneCurrent = 43
     }
 
     public init?(payload: Data) {
@@ -326,11 +327,12 @@ public enum SkydivePacket: Equatable, Sendable {
         let extra: Int
         switch code {
         case .pcm: extra = Self.byteCount
-        case .continuity, .rejoin, .rejoinMuted, .endTurn: extra = Self.ticketSize
+        case .phoneCurrent, .continuity, .rejoin, .rejoinMuted, .endTurn: extra = Self.ticketSize
         default: extra = 0
         }
         guard payload.count == Self.controlSize + extra else { return nil }
         switch code {
+        case .phoneCurrent: self = .phoneCurrent(Data(payload.dropFirst(Self.controlSize)))
         case .macCheck: self = .macCheck
         case .macInstall: self = .macInstall
         case .macChecking: self = .macChecking
@@ -364,6 +366,7 @@ public enum SkydivePacket: Equatable, Sendable {
     public var message: StreamMessage {
         let code: Code
         switch self {
+        case .phoneCurrent: code = .phoneCurrent
         case .macCheck: code = .macCheck
         case .macInstall: code = .macInstall
         case .macChecking: code = .macChecking
@@ -398,7 +401,7 @@ public enum SkydivePacket: Equatable, Sendable {
         var data = Data(Self.prefix)
         data.append(code.rawValue)
         switch self {
-        case .pcm(let bytes), .continuity(let bytes), .rejoin(let bytes), .rejoinMuted(let bytes), .endTurn(let bytes):
+        case .phoneCurrent(let bytes), .pcm(let bytes), .continuity(let bytes), .rejoin(let bytes), .rejoinMuted(let bytes), .endTurn(let bytes):
             data.append(bytes)
         default: break
         }

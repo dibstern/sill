@@ -167,6 +167,7 @@ final class SkydiveBridge {
         let pid = app.processIdentifier
         let start = ContinuousClock.now
         var reveal = Launcher.Reveal()
+        if app.isHidden { app.unhide() }
         while true {
             try Task.checkCancellation()
             guard authorized() else { throw Issue.timedOut }
@@ -179,7 +180,7 @@ final class SkydiveBridge {
                 break
             }
             let elapsed = start.duration(to: .now)
-            guard elapsed < .seconds(4) else { throw Issue.launcher }
+            guard elapsed < .seconds(8) else { throw Issue.launcher }
             if reveal.shouldOpen(missing: scan.missing, ready: app.isFinishedLaunching, elapsed: elapsed) {
                 guard authorized(), SkydiveAccess.granted, SkydiveApp.valid(app), Launcher.reveal() else {
                     throw Issue.launcher
@@ -199,7 +200,16 @@ final class SkydiveBridge {
         // Refetch immediately before pressing. Never take over an existing voice session.
         guard authorized(), !app.isTerminated, SkydiveApp.valid(app) else { throw Issue.launch }
         guard SkydiveAccess.granted else { throw SkydiveAccess.denied }
-        guard let button = Launcher.read(pid) else { throw Issue.launcher }
+        // Switching input can rebuild the launcher. Retry reads only, never the toggle.
+        let refreshUntil = ContinuousClock.now + .milliseconds(900)
+        var refreshed = Launcher.read(pid)
+        while refreshed == nil && ContinuousClock.now < refreshUntil {
+            try await Task.sleep(for: .milliseconds(100))
+            guard authorized(), !app.isTerminated, SkydiveApp.valid(app) else { throw Issue.launch }
+            guard SkydiveAccess.granted else { throw SkydiveAccess.denied }
+            refreshed = Launcher.read(pid)
+        }
+        guard let button = refreshed else { throw Issue.launcher }
         guard button.state == .muted else { throw Issue.alreadyActive }
         guard authorized(), output.valid else { throw Issue.audioRoute }
         requested = true
@@ -346,11 +356,12 @@ private struct Launcher {
     /// so send it at most once and only after repeated successful empty window reads.
     struct Reveal {
         private var sent = false
-        private var missingCount = 0
+        private var missingSince: Duration?
 
         mutating func shouldOpen(missing: Bool, ready: Bool, elapsed: Duration) -> Bool {
-            missingCount = missing && ready ? missingCount + 1 : 0
-            guard !sent, missingCount >= 2, elapsed >= .milliseconds(450) else { return false }
+            guard !sent, missing, ready else { missingSince = nil; return false }
+            guard let since = missingSince else { missingSince = elapsed; return false }
+            guard elapsed - since >= .milliseconds(850) else { return false }
             sent = true
             return true
         }
@@ -375,6 +386,22 @@ private struct Launcher {
 
     static func read(_ pid: pid_t) -> Launcher? { inspect(pid).control }
 
+    static func isLauncher(_ title: String?) -> Bool {
+        switch title?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "Skydive Launcher", "Skydive": return true
+        default: return false
+        }
+    }
+
+    static func state(for label: String?) -> State? {
+        switch label?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "mute microphone": return .live
+        case "cancel voice connection": return .connecting
+        case "unmute microphone", "speak to skydive": return .muted
+        default: return nil
+        }
+    }
+
     static func inspect(_ pid: pid_t) -> Scan {
         let end = ContinuousClock.now + .milliseconds(180)
         var denied = false
@@ -389,15 +416,21 @@ private struct Launcher {
         }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
-        guard let windows = value(app, kAXWindowsAttribute) as? [AXUIElement] else {
-            return Scan(denied: denied)
+        let listed = value(app, kAXWindowsAttribute) as? [AXUIElement]
+        var windows = Array((listed ?? []).prefix(32))
+        // Floating panels can be focused without appearing in AXWindows.
+        for key in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let panel = value(app, key), CFGetTypeID(panel) == AXUIElementGetTypeID(),
+               !windows.contains(where: { CFEqual($0, panel) }) {
+                windows.insert(panel as! AXUIElement, at: 0)
+            }
         }
-        var canReveal = windows.count <= 32
-        for window in windows.prefix(32) {
+        var canReveal = listed.map { $0.count <= 32 } ?? false
+        for window in windows {
             AXUIElementSetMessagingTimeout(window, 0.1)
             // An untitled overlay can outlive the launcher. A real AX failure, unlike
             // an absent title, still suppresses the shortcut.
-            guard value(window, kAXTitleAttribute) as? String == "Skydive Launcher" else { continue }
+            guard isLauncher(value(window, kAXTitleAttribute) as? String) else { continue }
             if value(window, kAXMinimizedAttribute) as? Bool == true { continue }
             canReveal = false
             var queue = [window]
@@ -407,12 +440,9 @@ private struct Launcher {
                 index += 1
                 AXUIElementSetMessagingTimeout(node, 0.1)
                 if value(node, kAXRoleAttribute) as? String == kAXButtonRole {
-                    for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] {
-                        switch value(node, key) as? String {
-                        case "Mute microphone": return Scan(control: Launcher(state: .live, button: node))
-                        case "Cancel voice connection": return Scan(control: Launcher(state: .connecting, button: node))
-                        case "Unmute microphone", "Speak to Skydive": return Scan(control: Launcher(state: .muted, button: node))
-                        default: break
+                    for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute] {
+                        if let match = state(for: value(node, key) as? String) {
+                            return Scan(control: Launcher(state: match, button: node))
                         }
                     }
                 }
